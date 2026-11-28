@@ -14,6 +14,7 @@ export const GEOREF_LOCALITIES_CSV_URL =
 
 export const MIN_ACTIVE_RETENTION_RATIO = 0.9;
 export const DEFAULT_BATCH_SIZE = 1000;
+export const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
 export const DEFAULT_TX_MAX_WAIT_MS = 10_000;
 export const DEFAULT_TX_TIMEOUT_MS = 60_000;
 
@@ -24,14 +25,31 @@ export interface GeorefFetchResponse {
   text: () => Promise<string>;
 }
 
-export type GeorefCsvFetcher = (url: string) => Promise<GeorefFetchResponse>;
+export type GeorefCsvFetcher = (
+  url: string,
+  init?: { signal?: AbortSignal }
+) => Promise<GeorefFetchResponse>;
+
+export type GeorefSyncStage =
+  | "provinces_upserted"
+  | "localities_upserted"
+  | "deactivated";
 
 export interface SyncGeorefCatalogOptions {
   tx?: Prisma.TransactionClient;
   force?: boolean;
   syncedAt?: Date;
   fetcher?: GeorefCsvFetcher;
+  fetchTimeoutMs?: number;
   batchSize?: number;
+  /**
+   * Hook opcional de uso exclusivo para pruebas automatizadas (no expuesto en CLI).
+   * Permite inspeccionar la transacción activa o inyectar fallas controladas entre etapas de escritura.
+   */
+  onStageCompleted?: (
+    stage: GeorefSyncStage,
+    tx: Prisma.TransactionClient
+  ) => Promise<void> | void;
 }
 
 export interface SyncGeorefCatalogResult {
@@ -126,7 +144,9 @@ export function parseCsvTable(csvContent: string): {
   }
 
   if (inQuotes) {
-    throw new Error("El archivo CSV contiene una comilla doble sin cerrar.");
+    throw new Error(
+      "El archivo CSV contiene una comilla doble sin cerrar. Catálogo sin modificaciones."
+    );
   }
 
   if (currentField.length > 0 || currentRow.length > 0) {
@@ -167,7 +187,7 @@ function assertRequiredHeaders(
   const missing = required.filter((col) => !headerSet.has(col));
   if (missing.length > 0) {
     throw new Error(
-      `El CSV de ${resourceLabel} no contiene las columnas obligatorias: ${missing.join(", ")}.`
+      `El CSV de ${resourceLabel} no contiene las columnas obligatorias: ${missing.join(", ")}. Catálogo sin modificaciones.`
     );
   }
 }
@@ -358,9 +378,10 @@ async function applyGeorefSyncInTx(
     syncedAt: Date;
     batchSize: number;
     startedAtMs: number;
+    onStageCompleted?: SyncGeorefCatalogOptions["onStageCompleted"];
   }
 ): Promise<SyncGeorefCatalogResult> {
-  const { force, syncedAt, batchSize, startedAtMs } = options;
+  const { force, syncedAt, batchSize, startedAtMs, onStageCompleted } = options;
 
   // Protección contra descargas incompletas (< 90% de las filas activas actuales)
   const [existingActiveProvinces, existingActiveLocalities] = await Promise.all(
@@ -399,7 +420,10 @@ async function applyGeorefSyncInTx(
 
   // 1. Upsert masivo en bloque por lotes (provincias primero para satisfacer FK)
   await upsertProvincesInBatches(tx, provinces, syncedAt, batchSize);
+  await onStageCompleted?.("provinces_upserted", tx);
+
   await upsertLocalitiesInBatches(tx, localities, syncedAt, batchSize);
+  await onStageCompleted?.("localities_upserted", tx);
 
   // 2. Baja lógica de filas ausentes (NUNCA se borran registros físicamente)
   const provinceIds = provinces.map((p) => p.id);
@@ -418,6 +442,8 @@ async function applyGeorefSyncInTx(
     WHERE "active" = true
       AND NOT ("id" = ANY(${provinceIds}::text[]))
   `;
+
+  await onStageCompleted?.("deactivated", tx);
 
   const [provincesActiveAfter, localitiesActiveAfter] = await Promise.all([
     tx.georefProvince.count({ where: { active: true } }),
@@ -444,7 +470,7 @@ async function applyGeorefSyncInTx(
 export async function syncGeorefCatalogFromCsv(
   provincesCsv: string,
   localitiesCsv: string,
-  options: Omit<SyncGeorefCatalogOptions, "fetcher"> = {}
+  options: Omit<SyncGeorefCatalogOptions, "fetcher" | "fetchTimeoutMs"> = {}
 ): Promise<SyncGeorefCatalogResult> {
   const startedAtMs = Date.now();
   const syncedAt = options.syncedAt ?? new Date();
@@ -462,6 +488,7 @@ export async function syncGeorefCatalogFromCsv(
       syncedAt,
       batchSize,
       startedAtMs,
+      onStageCompleted: options.onStageCompleted,
     });
   }
 
@@ -472,6 +499,7 @@ export async function syncGeorefCatalogFromCsv(
         syncedAt,
         batchSize,
         startedAtMs,
+        onStageCompleted: options.onStageCompleted,
       }),
     {
       maxWait: DEFAULT_TX_MAX_WAIT_MS,
@@ -480,16 +508,43 @@ export async function syncGeorefCatalogFromCsv(
   );
 }
 
+function isTimeoutAbortError(error: unknown, signal: AbortSignal): boolean {
+  if (error instanceof Error && error.name === "TimeoutError") {
+    return true;
+  }
+  if (
+    signal.aborted &&
+    signal.reason instanceof Error &&
+    signal.reason.name === "TimeoutError"
+  ) {
+    return true;
+  }
+  return false;
+}
+
 async function fetchCsvText(
   fetcher: GeorefCsvFetcher,
   url: string,
-  label: string
+  label: string,
+  timeoutMs: number
 ): Promise<string> {
+  if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
+    throw new Error(
+      `Tiempo límite de descarga inválido (${String(timeoutMs)} ms): debe ser un número positivo. Catálogo sin modificaciones.`
+    );
+  }
+
+  const signal = AbortSignal.timeout(timeoutMs);
+
   let response: GeorefFetchResponse;
   try {
-    response = await fetcher(url);
+    response = await fetcher(url, { signal });
   } catch (error: unknown) {
-    const detail = error instanceof Error ? error.message : String(error);
+    const detail = isTimeoutAbortError(error, signal)
+      ? `tiempo límite excedido (${timeoutMs} ms)`
+      : error instanceof Error
+        ? error.message
+        : String(error);
     throw new Error(
       `No se pudo descargar ${label} desde ${url}: ${detail}. Catálogo sin modificaciones.`
     );
@@ -501,7 +556,20 @@ async function fetchCsvText(
     );
   }
 
-  const body = await response.text();
+  let body: string;
+  try {
+    body = await response.text();
+  } catch (error: unknown) {
+    const detail = isTimeoutAbortError(error, signal)
+      ? `tiempo límite excedido (${timeoutMs} ms)`
+      : error instanceof Error
+        ? error.message
+        : String(error);
+    throw new Error(
+      `No se pudo descargar ${label} desde ${url}: ${detail}. Catálogo sin modificaciones.`
+    );
+  }
+
   if (body.trim().length === 0) {
     throw new Error(
       `La descarga de ${label} desde ${url} devolvió una respuesta vacía. Catálogo sin modificaciones.`
@@ -511,7 +579,10 @@ async function fetchCsvText(
   return body;
 }
 
-const defaultFetcher: GeorefCsvFetcher = (url) => fetch(url);
+const defaultFetcher: GeorefCsvFetcher = (url, init) =>
+  fetch(url, {
+    signal: init?.signal ?? AbortSignal.timeout(DEFAULT_FETCH_TIMEOUT_MS),
+  });
 
 /**
  * Descarga los listados oficiales de Georef 2.1 (provincias.csv y localidades.csv)
@@ -521,10 +592,21 @@ export async function syncGeorefCatalog(
   options: SyncGeorefCatalogOptions = {}
 ): Promise<SyncGeorefCatalogResult> {
   const fetcher = options.fetcher ?? defaultFetcher;
+  const fetchTimeoutMs = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
 
   const [provincesCsv, localitiesCsv] = await Promise.all([
-    fetchCsvText(fetcher, GEOREF_PROVINCES_CSV_URL, "provincias.csv"),
-    fetchCsvText(fetcher, GEOREF_LOCALITIES_CSV_URL, "localidades.csv"),
+    fetchCsvText(
+      fetcher,
+      GEOREF_PROVINCES_CSV_URL,
+      "provincias.csv",
+      fetchTimeoutMs
+    ),
+    fetchCsvText(
+      fetcher,
+      GEOREF_LOCALITIES_CSV_URL,
+      "localidades.csv",
+      fetchTimeoutMs
+    ),
   ]);
 
   return syncGeorefCatalogFromCsv(provincesCsv, localitiesCsv, {
@@ -532,5 +614,6 @@ export async function syncGeorefCatalog(
     force: options.force,
     syncedAt: options.syncedAt,
     batchSize: options.batchSize,
+    onStageCompleted: options.onStageCompleted,
   });
 }

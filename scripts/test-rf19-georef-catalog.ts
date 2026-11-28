@@ -3,8 +3,12 @@ import path from "path";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "../src/lib/prisma";
 import {
+  DEFAULT_FETCH_TIMEOUT_MS,
   GEOREF_LOCALITIES_CSV_URL,
   GEOREF_PROVINCES_CSV_URL,
+  parseCsvTable,
+  parseGeorefLocalitiesCsv,
+  parseGeorefProvincesCsv,
   syncGeorefCatalog,
   syncGeorefCatalogFromCsv,
   type GeorefCsvFetcher,
@@ -452,9 +456,464 @@ async function runRf19GeorefCatalogTests() {
     });
 
     // =========================================================================
-    // 6. VERIFICACIÓN DE AISLAMIENTO ESTRICTO (ROLLBACK TOTAL)
+    // 6. TIEMPO LÍMITE DE DESCARGA (AbortSignal.timeout)
     // =========================================================================
-    console.log("\n--- 6. Verificación de aislamiento total de la base de datos ---");
+    console.log("\n--- 6. Tiempo límite de descarga (AbortSignal.timeout configurable) ---");
+
+    assert(
+      DEFAULT_FETCH_TIMEOUT_MS === 30_000,
+      "El tiempo límite por defecto es de 30 segundos (30_000 ms)",
+      `Valor recibido: ${String(DEFAULT_FETCH_TIMEOUT_MS)}`
+    );
+
+    await runInRolledBackTx(async (tx) => {
+      await tx.georefLocality.updateMany({ data: { active: false } });
+      await tx.georefProvince.updateMany({ data: { active: false } });
+
+      const baseDate = new Date("2026-11-28T12:00:00.000Z");
+      await syncGeorefCatalogFromCsv(provincesCsv, localitiesCsv, {
+        tx,
+        syncedAt: baseDate,
+      });
+
+      let receivedAbortSignal = false;
+      let abortTriggered = false;
+      const hangingFetcher: GeorefCsvFetcher = async (url, init) => {
+        if (url === GEOREF_PROVINCES_CSV_URL) {
+          return {
+            ok: true,
+            status: 200,
+            statusText: "OK",
+            text: async () => provincesCsv,
+          };
+        }
+
+        const signal = init?.signal;
+        if (!signal) {
+          throw new Error("No se recibió AbortSignal en el fetcher");
+        }
+        receivedAbortSignal = signal instanceof AbortSignal;
+
+        return new Promise((_resolve, reject) => {
+          // Simula un socket HTTP abierto (handle ref'd) porque AbortSignal.timeout
+          // usa un timer interno unref'd en Node.js.
+          const simulatedOpenSocket = setTimeout(() => {}, 10_000);
+          const onAbort = () => {
+            clearTimeout(simulatedOpenSocket);
+            abortTriggered = true;
+            reject(signal.reason ?? new Error("Aborted"));
+          };
+          if (signal.aborted) {
+            onAbort();
+            return;
+          }
+          signal.addEventListener("abort", onAbort, { once: true });
+        });
+      };
+
+      let timeoutError = "";
+      try {
+        await syncGeorefCatalog({
+          tx,
+          fetcher: hangingFetcher,
+          fetchTimeoutMs: 50,
+          syncedAt: new Date("2026-11-28T17:00:00.000Z"),
+        });
+      } catch (err: unknown) {
+        timeoutError = err instanceof Error ? err.message : String(err);
+      }
+
+      const activeProvAfterTimeout = await tx.georefProvince.count({
+        where: { active: true },
+      });
+      const activeLocAfterTimeout = await tx.georefLocality.count({
+        where: { active: true },
+      });
+      const formosaAfterTimeout = await tx.georefProvince.findUnique({
+        where: { id: "34" },
+      });
+
+      assert(
+        receivedAbortSignal &&
+          abortTriggered &&
+          timeoutError.includes("tiempo límite excedido") &&
+          timeoutError.includes("Catálogo sin modificaciones") &&
+          activeProvAfterTimeout === 10 &&
+          activeLocAfterTimeout === 10 &&
+          formosaAfterTimeout?.syncedAt.getTime() === baseDate.getTime(),
+        "Una descarga colgada se aborta por timeout con error específico + 'Catálogo sin modificaciones' y sin alterar el catálogo",
+        JSON.stringify({
+          receivedAbortSignal,
+          abortTriggered,
+          timeoutError,
+          activeProvAfterTimeout,
+          activeLocAfterTimeout,
+        })
+      );
+    });
+
+    // =========================================================================
+    // 7. LECTOR CSV: BOM UTF-8, CRLF, COMILLAS, ESCAPES Y ARCHIVOS INVÁLIDOS
+    // =========================================================================
+    console.log("\n--- 7. Lector CSV (BOM, CRLF, comillas/comas, comilla sin cerrar, encabezados faltantes) ---");
+
+    const edgeCasesPath = path.join(fixturesDir, "georef-provincias-edge-cases.csv");
+    const edgeCasesBuffer = await fs.readFile(edgeCasesPath);
+    const edgeCasesCsv = edgeCasesBuffer.toString("utf-8");
+
+    const hasBomBytes =
+      edgeCasesBuffer.length >= 3 &&
+      edgeCasesBuffer[0] === 0xef &&
+      edgeCasesBuffer[1] === 0xbb &&
+      edgeCasesBuffer[2] === 0xbf;
+    const hasCrlf = edgeCasesCsv.includes("\r\n");
+
+    const parsedEdgeTable = parseCsvTable(edgeCasesCsv);
+    const parsedEdgeProvinces = parseGeorefProvincesCsv(edgeCasesCsv);
+    const tdfRow = parsedEdgeProvinces.find((p) => p.id === "94");
+    const formosaEdgeRow = parsedEdgeProvinces.find((p) => p.id === "34");
+
+    assert(
+      hasBomBytes &&
+        hasCrlf &&
+        parsedEdgeTable.headers[0] === "categoria" &&
+        parsedEdgeProvinces.length === 2,
+      "Fixture con BOM UTF-8 y CRLF se lee correctamente eliminando BOM del primer encabezado",
+      JSON.stringify({
+        hasBomBytes,
+        hasCrlf,
+        firstHeader: parsedEdgeTable.headers[0],
+        count: parsedEdgeProvinces.length,
+      })
+    );
+
+    assert(
+      tdfRow !== undefined &&
+        tdfRow.name === "Tierra del Fuego, Antártida e Islas del Atlántico Sur" &&
+        tdfRow.fullName ===
+          "Provincia de Tierra del Fuego, Antártida e Islas del Atlántico Sur",
+      "Campos entre comillas con comas internas se parsean intactos",
+      JSON.stringify(tdfRow)
+    );
+
+    assert(
+      formosaEdgeRow !== undefined &&
+        formosaEdgeRow.name === 'Formosa "Capital", Norte' &&
+        formosaEdgeRow.fullName === 'Provincia de "Formosa"',
+      'Comillas dobles escapadas ("") y comas internas se decodifican correctamente',
+      JSON.stringify(formosaEdgeRow)
+    );
+
+    const unclosedQuoteCsv = await fs.readFile(
+      path.join(fixturesDir, "georef-csv-unclosed-quote.csv"),
+      "utf-8"
+    );
+    const missingProvHeaderCsv = await fs.readFile(
+      path.join(fixturesDir, "georef-provincias-missing-header.csv"),
+      "utf-8"
+    );
+    const missingLocHeaderCsv = await fs.readFile(
+      path.join(fixturesDir, "georef-localidades-missing-header.csv"),
+      "utf-8"
+    );
+
+    await runInRolledBackTx(async (tx) => {
+      await tx.georefLocality.updateMany({ data: { active: false } });
+      await tx.georefProvince.updateMany({ data: { active: false } });
+
+      const baseDate = new Date("2026-11-28T11:30:00.000Z");
+      await syncGeorefCatalogFromCsv(provincesCsv, localitiesCsv, {
+        tx,
+        syncedAt: baseDate,
+      });
+
+      let unclosedError = "";
+      try {
+        await syncGeorefCatalogFromCsv(unclosedQuoteCsv, localitiesCsv, {
+          tx,
+          syncedAt: new Date("2026-11-28T18:00:00.000Z"),
+        });
+      } catch (err: unknown) {
+        unclosedError = err instanceof Error ? err.message : String(err);
+      }
+
+      let missingProvHeaderError = "";
+      try {
+        await syncGeorefCatalogFromCsv(missingProvHeaderCsv, localitiesCsv, {
+          tx,
+          syncedAt: new Date("2026-11-28T18:00:00.000Z"),
+        });
+      } catch (err: unknown) {
+        missingProvHeaderError = err instanceof Error ? err.message : String(err);
+      }
+
+      let missingLocHeaderError = "";
+      try {
+        await syncGeorefCatalogFromCsv(provincesCsv, missingLocHeaderCsv, {
+          tx,
+          syncedAt: new Date("2026-11-28T18:00:00.000Z"),
+        });
+      } catch (err: unknown) {
+        missingLocHeaderError = err instanceof Error ? err.message : String(err);
+      }
+
+      let directMissingLocHeaderError = "";
+      try {
+        parseGeorefLocalitiesCsv(missingLocHeaderCsv, new Set(["34"]));
+      } catch (err: unknown) {
+        directMissingLocHeaderError =
+          err instanceof Error ? err.message : String(err);
+      }
+
+      const formosaAfterInvalidCsv = await tx.georefProvince.findUnique({
+        where: { id: "34" },
+      });
+
+      assert(
+        unclosedError.includes("comilla doble sin cerrar") &&
+          unclosedError.includes("Catálogo sin modificaciones") &&
+          formosaAfterInvalidCsv?.syncedAt.getTime() === baseDate.getTime(),
+        "CSV con comilla sin cerrar aborta con mensaje específico + 'Catálogo sin modificaciones'",
+        JSON.stringify({ unclosedError })
+      );
+
+      assert(
+        missingProvHeaderError.includes("provincias") &&
+          missingProvHeaderError.includes("columnas obligatorias") &&
+          missingProvHeaderError.includes("nombre_completo") &&
+          missingProvHeaderError.includes("Catálogo sin modificaciones") &&
+          formosaAfterInvalidCsv?.syncedAt.getTime() === baseDate.getTime(),
+        "CSV de provincias sin encabezado obligatorio aborta con mensaje específico + 'Catálogo sin modificaciones'",
+        JSON.stringify({ missingProvHeaderError })
+      );
+
+      assert(
+        missingLocHeaderError.includes("localidades") &&
+          missingLocHeaderError.includes("columnas obligatorias") &&
+          missingLocHeaderError.includes("provincia_id") &&
+          missingLocHeaderError.includes("Catálogo sin modificaciones") &&
+          directMissingLocHeaderError === missingLocHeaderError &&
+          formosaAfterInvalidCsv?.syncedAt.getTime() === baseDate.getTime(),
+        "CSV de localidades sin encabezado obligatorio aborta con mensaje específico + 'Catálogo sin modificaciones'",
+        JSON.stringify({ missingLocHeaderError, directMissingLocHeaderError })
+      );
+    });
+
+    // =========================================================================
+    // 8. LOTES MÚLTIPLES (batchSize CHICO: 3 SOBRE 10 FILAS = 4 LOTES)
+    // =========================================================================
+    console.log("\n--- 8. Lotes múltiples (batchSize = 3 sobre 10 filas) ---");
+
+    await runInRolledBackTx(async (tx) => {
+      await tx.georefLocality.updateMany({ data: { active: false } });
+      await tx.georefProvince.updateMany({ data: { active: false } });
+
+      const batchDate1 = new Date("2026-11-28T10:00:00.000Z");
+      const batchDate2 = new Date("2026-11-28T10:30:00.000Z");
+
+      const firstBatchResult = await syncGeorefCatalogFromCsv(
+        provincesCsv,
+        localitiesCsv,
+        { tx, batchSize: 3, syncedAt: batchDate1 }
+      );
+
+      const provCount1 = await tx.georefProvince.count({ where: { active: true } });
+      const locCount1 = await tx.georefLocality.count({ where: { active: true } });
+      const santaFe = await tx.georefProvince.findUnique({ where: { id: "82" } });
+      const rosario = await tx.georefLocality.findUnique({
+        where: { id: "82084270" },
+      });
+
+      assert(
+        firstBatchResult.provincesProcessed === 10 &&
+          firstBatchResult.localitiesProcessed === 10 &&
+          firstBatchResult.provincesActiveAfter === 10 &&
+          firstBatchResult.localitiesActiveAfter === 10 &&
+          provCount1 === 10 &&
+          locCount1 === 10 &&
+          santaFe?.active === true &&
+          santaFe.syncedAt.getTime() === batchDate1.getTime() &&
+          rosario?.active === true &&
+          rosario.syncedAt.getTime() === batchDate1.getTime(),
+        "Sincronización con batchSize=3 procesa los 4 lotes (3+3+3+1) con conteos exactos incluyendo el último lote parcial",
+        JSON.stringify({ firstBatchResult, provCount1, locCount1, santaFe, rosario })
+      );
+
+      const secondBatchResult = await syncGeorefCatalogFromCsv(
+        provincesCsv,
+        localitiesCsv,
+        { tx, batchSize: 3, syncedAt: batchDate2 }
+      );
+      const santaFeUpdated = await tx.georefProvince.findUnique({
+        where: { id: "82" },
+      });
+      const rosarioUpdated = await tx.georefLocality.findUnique({
+        where: { id: "82084270" },
+      });
+
+      assert(
+        secondBatchResult.provincesActiveAfter === 10 &&
+          secondBatchResult.localitiesActiveAfter === 10 &&
+          secondBatchResult.provincesDeactivated === 0 &&
+          secondBatchResult.localitiesDeactivated === 0 &&
+          santaFeUpdated?.syncedAt.getTime() === batchDate2.getTime() &&
+          rosarioUpdated?.syncedAt.getTime() === batchDate2.getTime(),
+        "Re-ejecución con batchSize=3 actualiza todos los lotes de forma idempotente sin duplicados",
+        JSON.stringify({ secondBatchResult })
+      );
+    });
+
+    // =========================================================================
+    // 9. CAMINO SIN tx: ROLLBACK ATÓMICO REAL ANTE FALLA A MITAD DE ESCRITURA
+    // =========================================================================
+    console.log("\n--- 9. Camino sin tx (rollback atómico real de prisma.$transaction ante falla a mitad de escritura) ---");
+
+    const MID_WRITE_FAILURE_SENTINEL = "__SENTINEL_MID_WRITE_ROLLBACK__";
+    const sentinelDate = new Date("2099-01-01T00:00:00.000Z");
+    const provincesWithSentinelCsv = `${provincesCsv.trim()}\nProvincia,-10.0,-60.0,TEST,99,AR-Z,Provincia Centinela,Provincia Centinela,Provincia Centinela\n`;
+
+    const realFormosaBefore = await prisma.georefProvince.findUnique({
+      where: { id: "34" },
+    });
+    const realSentinelBefore = await prisma.georefProvince.findUnique({
+      where: { id: "99" },
+    });
+
+    // Sonda segura dentro de tx descartada para verificar que el servicio soporta onStageCompleted
+    // antes de invocar force:true sobre la BD real (evita escribir si el hook aún no está implementado)
+    let stageHookSupported = false;
+    await runInRolledBackTx(async (tx) => {
+      try {
+        await syncGeorefCatalogFromCsv(provincesWithSentinelCsv, localitiesCsv, {
+          tx,
+          force: true,
+          syncedAt: sentinelDate,
+          onStageCompleted: (stage) => {
+            if (stage === "provinces_upserted") {
+              stageHookSupported = true;
+              throw new Error(MID_WRITE_FAILURE_SENTINEL);
+            }
+          },
+        });
+      } catch {
+        // esperado cuando el hook está implementado
+      }
+    });
+
+    if (!stageHookSupported) {
+      assert(
+        false,
+        "Camino sin tx: syncGeorefCatalog revierte la escritura de provincias ante falla a mitad de escritura",
+        "El hook onStageCompleted no fue invocado durante syncGeorefCatalogFromCsv"
+      );
+    } else {
+      let sawSentinelInsideTx = false;
+      let caughtMidWriteError = "";
+
+      const sentinelFetcher: GeorefCsvFetcher = async (url) => {
+        if (url === GEOREF_PROVINCES_CSV_URL) {
+          return {
+            ok: true,
+            status: 200,
+            statusText: "OK",
+            text: async () => provincesWithSentinelCsv,
+          };
+        }
+        if (url === GEOREF_LOCALITIES_CSV_URL) {
+          return {
+            ok: true,
+            status: 200,
+            statusText: "OK",
+            text: async () => localitiesCsv,
+          };
+        }
+        throw new Error(`URL inesperada: ${url}`);
+      };
+
+      try {
+        await syncGeorefCatalog({
+          force: true,
+          syncedAt: sentinelDate,
+          fetcher: sentinelFetcher,
+          onStageCompleted: async (stage, activeTx) => {
+            if (stage === "provinces_upserted") {
+              const sentinelInside = await activeTx.georefProvince.findUnique({
+                where: { id: "99" },
+              });
+              sawSentinelInsideTx =
+                sentinelInside !== null &&
+                sentinelInside.name === "Provincia Centinela" &&
+                sentinelInside.syncedAt.getTime() === sentinelDate.getTime();
+              throw new Error(MID_WRITE_FAILURE_SENTINEL);
+            }
+          },
+        });
+      } catch (err: unknown) {
+        caughtMidWriteError = err instanceof Error ? err.message : String(err);
+      }
+
+      const realSentinelAfter = await prisma.georefProvince.findUnique({
+        where: { id: "99" },
+      });
+      const realProvincesWithSentinelDate = await prisma.georefProvince.count({
+        where: { syncedAt: sentinelDate },
+      });
+      const realLocalitiesWithSentinelDate = await prisma.georefLocality.count({
+        where: { syncedAt: sentinelDate },
+      });
+      const realFormosaAfter = await prisma.georefProvince.findUnique({
+        where: { id: "34" },
+      });
+      const activeProvAfterNoTx = await prisma.georefProvince.count({
+        where: { active: true },
+      });
+      const activeLocAfterNoTx = await prisma.georefLocality.count({
+        where: { active: true },
+      });
+      const totalProvAfterNoTx = await prisma.georefProvince.count();
+      const totalLocAfterNoTx = await prisma.georefLocality.count();
+
+      assert(
+        realSentinelBefore === null &&
+          sawSentinelInsideTx &&
+          caughtMidWriteError === MID_WRITE_FAILURE_SENTINEL &&
+          realSentinelAfter === null &&
+          realProvincesWithSentinelDate === 0 &&
+          realLocalitiesWithSentinelDate === 0 &&
+          activeProvAfterNoTx === activeProvincesBefore &&
+          activeLocAfterNoTx === activeLocalitiesBefore &&
+          totalProvAfterNoTx === totalProvincesBefore &&
+          totalLocAfterNoTx === totalLocalitiesBefore &&
+          realFormosaAfter?.active === realFormosaBefore?.active &&
+          realFormosaAfter?.syncedAt.getTime() ===
+            realFormosaBefore?.syncedAt.getTime(),
+        "Camino sin tx: provincia centinela '99' se escribe dentro de la transacción y se revierte por completo dejando el catálogo real intacto",
+        JSON.stringify({
+          sawSentinelInsideTx,
+          caughtMidWriteError,
+          realSentinelAfter,
+          realProvincesWithSentinelDate,
+          realLocalitiesWithSentinelDate,
+          countsBefore: {
+            activeProvincesBefore,
+            activeLocalitiesBefore,
+            totalProvincesBefore,
+            totalLocalitiesBefore,
+          },
+          countsAfter: {
+            activeProvAfterNoTx,
+            activeLocAfterNoTx,
+            totalProvAfterNoTx,
+            totalLocAfterNoTx,
+          },
+        })
+      );
+    }
+
+    // =========================================================================
+    // 10. VERIFICACIÓN DE AISLAMIENTO ESTRICTO (ROLLBACK TOTAL)
+    // =========================================================================
+    console.log("\n--- 10. Verificación de aislamiento total de la base de datos ---");
 
     const activeProvincesAfter = await prisma.georefProvince.count({
       where: { active: true },
