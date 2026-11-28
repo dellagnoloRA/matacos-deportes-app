@@ -1,72 +1,85 @@
 # [RF-19] Gestión de Opciones de Envío y Tarifas Logísticas
 
-## 1. Descripción y Objetivo
-Permite al comprador de la tienda online seleccionar entre las tres modalidades de entrega acordadas con los propietarios de **Matacos Deportes** durante el relevamiento (Bloque 4.4), calculando automáticamente el costo logístico, validando de forma condicional la dirección postal y registrando los datos de despacho de manera inmutable en la orden de venta:
+> **Estado:** en rediseño (`DRAFT`, sin preguntas abiertas, lista para revisión final; Q1 a Q9 resueltas). Detalle completo y criterios de aceptación en [`SPEC-RF19-ENVIOS-CONFIGURABLES.md`](./SPEC-RF19-ENVIOS-CONFIGURABLES.md). Reemplaza el enfoque anterior de métodos hardcodeados y la integración con Correo Argentino.
 
-1. **Retiro Gratuito en el Local (`RETIRO_LOCAL`):** Sin costo de envío (`$ 0,00`). No exige que el comprador complete calle ni altura, asignando automáticamente la leyenda *"Retiro en Sucursal — Saavedra 241, Formosa Capital"*.
-2. **Cadetería / Moto-Mensajería en Formosa Capital (`CADETERIA_FORMOSA`):** Tarifa plana local (`$ 2.500,00`) para entregas rápidas dentro del ejido urbano de la ciudad de Formosa (CP 3600). Exige obligatoriamente calle, altura y referencias de domicilio.
-3. **Envío Provincial y Nacional por Correo Argentino (`CORREO_ARGENTINO`):** Tarifa nacional de referencia (`$ 7.500,00`) para despachos al interior de la provincia de Formosa y resto del país. Exige obligatoriamente dirección postal completa, localidad (`shippingCity`) y código postal (`shippingPostalCode`).
+## 1. Descripción y Objetivo
+Permite que el **administrador de Matacos Deportes** defina por sí mismo las opciones de envío de la tienda online, al estilo de los "Envíos Personalizados" de Tiendanube, sin depender de APIs de transportistas ni de cambios en el código:
+
+1. **Métodos de envío configurables (`ShippingMethod`):** nombre visible en el checkout, descripción, orden, estado activo, tipo `DOMICILIO` o `RETIRO`, **precio único**, demora estimada y URL de seguimiento opcional.
+2. **Zonas de disponibilidad:** por método, el admin elige `TODO_EL_PAIS`, o `PROVINCIA_LOCALIDAD` (provincias y localidades elegidas del **catálogo oficial Georef**, por ID; una entrada "Toda la provincia" puede **excluir localidades**, ej. "Interior de Formosa" = Formosa excepto Formosa capital, Q9). Si varios métodos aplican al mismo destino, el comprador elige entre todos. No hay zonas por código postal: Georef no provee CP y no existe fuente oficial que los vincule con una localidad (Q8). Las zonas solo definen *dónde se ofrece* el método; para otro precio se crea otro método. El **CP** es un dato de entrega obligatorio solo para `DOMICILIO`, validado por formato, que el comprador ingresa bajo su responsabilidad.
+3. **Reglas por monto:** monto mínimo / máximo del pedido para ofrecer el método y **envío gratis desde un monto**, comparados contra el subtotal **después de descuentos** y sin envío.
+4. **Retiro en el local:** los métodos `RETIRO` muestran la dirección y horarios del único punto de retiro, el local (Saavedra 241, Formosa Capital), tomados de `StoreSetting`. Usan los estados existentes `PENDIENTE` → `EN_PREPARACION` → `LISTO_RETIRO` → `ENTREGADO`; no se agregan estados nuevos.
+5. **Seguimiento manual:** el admin carga el código de seguimiento al despachar; si el método define una plantilla (`{codigo}`), el cliente recibe un enlace directo.
+
+El costo se **calcula siempre en el servidor** y la orden guarda un **snapshot inmutable** (método, nombre, precio cobrado, envío gratis aplicado, zona), por lo que editar o desactivar un método no altera órdenes pasadas. Se **elimina del alcance** la integración con la API de Correo Argentino.
 
 ---
 
 ## 2. Tecnologías, Herramientas y Librerías
 
-- **Zod (Validación Condicional con `.refine()`):** [`ShippingMethodEnum`](file:///C:/Proyectos/matacos-deportes-app/src/schemas/ecommerce.ts) y [`GuestCheckoutSchema`](file:///C:/Proyectos/matacos-deportes-app/src/schemas/ecommerce.ts) que validan dinámicamente la obligatoriedad de `shippingAddress` (mínimo 5 caracteres) únicamente cuando el método seleccionado es `CADETERIA_FORMOSA` o `CORREO_ARGENTINO`.
-- **Next.js 15 (Server Actions):** [`src/server/actions/ecommerce/checkoutActions.ts`](file:///C:/Proyectos/matacos-deportes-app/src/server/actions/ecommerce/checkoutActions.ts) con cuadro tarifario `DEFAULT_SHIPPING_COSTS` y consolidación del total (`totalOrder = subtotalProducts + shippingCost`).
-- **PostgreSQL 16 & Prisma ORM 6:** Persistencia de `shippingMethod`, `shippingCost`, `shippingAddress`, `shippingCity` y `shippingPostalCode` en el modelo `Sale`.
+- **API Georef (datos.gob.ar, v2.1):** fuente oficial de provincias y localidades con IDs estables, descargada con un script `pnpm` a tablas locales; el checkout nunca la consulta en vivo.
+- **Zod:** validación de los payloads del ABM de envíos y del checkout (precio ≥ 0, `min ≤ max`, formato del CP: 4 dígitos o CPA, solo en `DOMICILIO`).
+- **Next.js 15 (Server Actions):** ABM de métodos y cálculo de disponibilidad y precio por provincia y localidad.
+- **PostgreSQL 16 & Prisma ORM 6:** nuevas entidades `ShippingMethod`, `ShippingZoneEntry` y columnas de snapshot en `Sale`.
+- **RBAC (RF-23):** permiso atómico `ecommerce.envios_configurar`.
+- **`formatCurrency`:** importes en ARS (`$ 45.000,00`); fechas en `America/Argentina/Buenos_Aires`.
 
 ---
 
-## 3. Archivos Involucrados en el Requerimiento
+## 3. Archivos Involucrados en el Requerimiento (futuros / a modificar)
 
-### Esquemas de Validación (Zod)
-- [`src/schemas/ecommerce.ts`](file:///C:/Proyectos/matacos-deportes-app/src/schemas/ecommerce.ts): Define `ShippingMethodEnum` (`"RETIRO_LOCAL" | "CADETERIA_FORMOSA" | "CORREO_ARGENTINO"`) y la regla `.refine()` de domicilio obligatorio en `GuestCheckoutSchema`.
+- Catálogo territorial (`GeorefProvince`, `GeorefLocality`) y script `pnpm georef:sync` (idempotente, baja lógica).
+- `prisma/schema.prisma` y migración: modelos nuevos, snapshot en `Sale`, seed de "Retiro en local" y "Cadetería Formosa Capital".
+- `src/schemas/shipping.ts` y `src/schemas/ecommerce.ts`: reemplazo del enum cerrado de métodos por `shippingMethodId` y esquemas Zod del ABM.
+- `src/server/actions/ecommerce/shippingActions.ts` y `checkoutActions.ts`: cálculo en servidor y persistencia del snapshot.
+- `src/components/ecommerce/checkout/ShippingMethodSelector.tsx` y `PostalCodeShippingCalculator.tsx`: listado dinámico de métodos disponibles ("Gratis" o precio); la calculadora pide solo provincia + localidad.
+- Dashboard: nueva pestaña **Envíos** (ABM) y campo de código de seguimiento en el detalle de la orden web.
+- `src/lib/emailService.ts` y `src/app/api/shipping/labels/[orderId]/route.ts`: enlace de seguimiento por método y rótulo sin datos de Correo Argentino.
+- A retirar: `src/server/services/correoArgentinoService.ts` y código asociado (último slice).
+- Pruebas: `scripts/test-rf15-guest-checkout.ts` (a actualizar) y nuevos scripts de RF-19.
 
-### Backend & Server Actions
-- [`src/server/actions/ecommerce/checkoutActions.ts`](file:///C:/Proyectos/matacos-deportes-app/src/server/actions/ecommerce/checkoutActions.ts): Calcula el costo de envío, resuelve la dirección efectiva y suma el cargo logístico al total de la orden en `createGuestOrder`.
-
-### Modelos y Persistencia (Prisma / PostgreSQL)
-- [`prisma/schema.prisma`](file:///C:/Proyectos/matacos-deportes-app/prisma/schema.prisma): Columnas logísticas en la tabla `Sale`.
-
-### Pruebas Automatizadas (QA)
-- [`scripts/test-rf15-guest-checkout.ts`](file:///C:/Proyectos/matacos-deportes-app/scripts/test-rf15-guest-checkout.ts): Pruebas específicas de validación de `RETIRO_LOCAL` sin dirección vs rechazo de `CADETERIA_FORMOSA` y `CORREO_ARGENTINO` sin domicilio.
+> Entrega en 6 slices (el catálogo territorial es el slice 1) de bajo tamaño (riesgo **alto** por migración de esquema); ver SPEC sección 7.
 
 ---
 
 ## 4. Flujo de Datos y Control
 
-### Diagrama de Decisión y Validación Logística
 ```mermaid
 flowchart TD
-    A[Comprador selecciona Modalidad de Entrega] --> B{Método Elegido}
-    
-    B -->|RETIRO_LOCAL| C[Costo de Envío = $ 0,00]
-    C --> D[No exige dirección del comprador]
-    D --> E[Asigna: 'Retiro en Sucursal — Saavedra 241, Formosa Capital']
-    
-    B -->|CADETERIA_FORMOSA| F[Costo de Envío = $ 2.500,00]
-    B -->|CORREO_ARGENTINO| G[Costo de Envío = $ 7.500,00]
-    
-    F --> H{¿shippingAddress >= 5 caract.?}
-    G --> H
-    
-    H -->|No| I[Zod rechaza: 'La dirección de entrega es obligatoria para envíos a domicilio']
-    H -->|Sí| J[Conserva dirección, localidad y CP del comprador]
-    
-    E --> K[Calcula Total = subtotalProducts + shippingCost]
+    A[Admin crea/edita ShippingMethod] --> B[Zod + permiso ecommerce.envios_configurar]
+    B --> C[(PostgreSQL)]
+    D[Comprador elige provincia y localidad del catálogo] --> D2{¿Provincia y localidad válidas y consistentes?}
+    D2 -->|No| D3[Rechazo con mensaje; nada se guarda]
+    D2 -->|Sí| F{¿Activo, zona OK y subtotal entre min y max?}
+    F -->|No| G[No se ofrece el método]
+    F -->|Sí| H{¿Subtotal >= envío gratis desde?}
+    H -->|Sí| I[Muestra: Gratis]
+    H -->|No| J[Muestra: precio del método]
+    I --> K[Confirma orden: servidor recalcula y guarda snapshot en Sale]
     J --> K
-    K --> L[Persiste en Sale con snapshot inmutable de envío]
+    K --> L[Admin despacha: carga código de seguimiento y cambia estado]
+    L --> M[Cliente ve enlace según trackingUrlTemplate]
 ```
 
 ### Detalle del Flujo de Control
-1. **Validación Condicional Inteligente:** El cliente que retira en el local de calle Saavedra 241 no sufre fricción completando campos postales innecesarios. En cambio, si solicita cadetería o correo, la regla `.refine()` de `GuestCheckoutSchema` impide confirmar el pedido sin una calle y número válidos.
-2. **Cálculo Transparente de Totales:** El servidor desglosa explícitamente `subtotalProducts`, `shippingCost` y `total` dentro del objeto `totals` devuelto al frontend, cumpliendo con la pauta de claridad de costos antes del pago.
+1. **Disponibilidad:** un método se ofrece solo si está activo, el destino coincide con su zona (solo ID de localidad/provincia del catálogo; el CP nunca se usa) y el subtotal (después de descuentos, sin envío) está dentro del rango mín./máx.
+2. **CP:** para métodos `DOMICILIO` se exige y se valida solo por formato (4 dígitos o CPA), se normaliza y se guarda en la orden; no se exige para `RETIRO`.
+3. **Precio:** nunca se confía en el valor enviado por el cliente; se recalcula en el servidor con la configuración vigente.
+4. **Inmutabilidad:** los métodos con órdenes se desactivan, no se eliminan.
+5. **Seguimiento:** el código se carga a mano; los estados de `ShippingStatus` los cambia el admin.
 
 ---
 
 ## 5. Pruebas y Validación (QA)
 
-1. **Paso 1 (Retiro en Local):** Enviar un payload a `GuestCheckoutSchema.safeParse` con `shippingMethod: "RETIRO_LOCAL"` y sin `shippingAddress`. Verificar que sea aceptado (`success: true`) y que el costo de envío sea `$ 0,00`.
-2. **Paso 2 (Bloqueo de Envío sin Dirección):** Enviar `shippingMethod: "CADETERIA_FORMOSA"` con `shippingAddress: ""`. Verificar que Zod rechace la operación indicando el error en el campo `shippingAddress`.
-3. **Paso 3 (Cálculo con Correo Argentino):** Crear una orden con `shippingMethod: "CORREO_ARGENTINO"` y dirección `"Av. 25 de Mayo 850"`.
-4. **Resultado Esperado:** La orden se registra con `shippingCost: 7500` y el total general de la venta refleja exactamente la suma de los productos más `$ 7.500,00`.
+1. **Paso 1 (Localidad incluida):** método "Moto Formosa" `$ 2.500,00` con zona localidad `Formosa` (ID `34014020`); elegir provincia `Formosa` y localidad `Formosa` con carrito de `$ 30.000,00` → se ofrece a `$ 2.500,00`.
+2. **Paso 2 (Localidad excluida):** elegir localidad `Clorinda` (ID `34049010`) → no se ofrece.
+3. **Paso 3 (Monto mínimo):** con mínimo de `$ 10.000,00`, carrito de `$ 9.999,00` → no se ofrece.
+4. **Paso 4 (Envío gratis):** con envío gratis desde `$ 80.000,00`, subtotal de `$ 80.000,00` → "Gratis", `shippingCost = 0`. Con productos por `$ 85.000,00` y un descuento de `$ 10.000,00` (subtotal `$ 75.000,00`) se cobra el envío.
+5. **Paso 5 (Snapshot):** crear una orden y luego cambiar el precio del método → la orden conserva el precio original.
+6. **Paso 6 (Seguimiento):** cargar código y verificar el enlace generado con la plantilla `{codigo}`.
+7. **Paso 7 (Localidad válida):** elegir provincia `Formosa` y localidad `Clorinda` → se acepta; una localidad de otra provincia → se rechaza con "La localidad seleccionada no pertenece a la provincia elegida." y no se guarda nada.
+8. **Paso 8 (Zona por localidad):** método zonificado a la localidad `Formosa` → se ofrece para `Formosa` y no para `Clorinda`.
+9. **Paso 9 (Catálogo):** re-ejecutar `pnpm georef:sync` → sin filas duplicadas y sin borrar localidades referenciadas por zonas u órdenes. Regla del CP: la coherencia CP ↔ localidad no se verifica; el CP nunca decide disponibilidad ni precio, solo se valida por formato en `DOMICILIO` y se guarda para el rótulo y la entrega.
+10. **Paso 10 (Provincia excepto localidades):** método "Envío interior de Formosa" `$ 6.000,00` = toda la provincia `Formosa` excepto la localidad `Formosa`, y "Cadetería Formosa Capital" `$ 2.500,00` (localidad `Formosa`) → en `Clorinda` se ve el primero; en `Formosa` solo el segundo. Excluir una localidad de otra provincia (ej. de Chaco) → se rechaza con "La localidad excluida no pertenece a la provincia de la entrada." y no se guarda nada; incluir y excluir la misma localidad en un método también se rechaza.
+11. **Resultado Esperado:** cálculo siempre server-side, órdenes históricas intactas y migración sin pérdida de datos de envío. Criterios completos en la SPEC (sección 8).

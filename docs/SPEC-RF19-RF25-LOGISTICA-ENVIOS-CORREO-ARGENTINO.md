@@ -1,3 +1,5 @@
+> **Estado: reemplazada por [SPEC-RF19-ENVIOS-CONFIGURABLES.md](./SPEC-RF19-ENVIOS-CONFIGURABLES.md)** en lo referido a envíos (RF-19): se descarta la integración con la API de Correo Argentino. Se conserva solo como antecedente histórico.
+
 # Especificación Técnica (spec.md)
 ## Requerimientos: Lógica de Envíos, Integración API MiCorreo (Correo Argentino), Despachos y Ciclo de Vida de Pedidos Web (RF-19 y RF-25)
 
