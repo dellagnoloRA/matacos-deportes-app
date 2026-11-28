@@ -1,11 +1,13 @@
+import fs from "fs/promises";
+import path from "path";
 import type { Prisma } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "../../lib/prisma";
 import {
   GeorefLocalityCsvRowSchema,
   GeorefProvinceCsvRowSchema,
   type GeorefLocalityRecord,
   type GeorefProvinceRecord,
-} from "@/schemas/georef";
+} from "../../schemas/georef";
 
 export const GEOREF_PROVINCES_CSV_URL =
   "https://apis.datos.gob.ar/georef/api/v2.1/provincias.csv";
@@ -15,8 +17,15 @@ export const GEOREF_LOCALITIES_CSV_URL =
 export const MIN_ACTIVE_RETENTION_RATIO = 0.9;
 export const DEFAULT_BATCH_SIZE = 1000;
 export const DEFAULT_FETCH_TIMEOUT_MS = 30_000;
+export const DEFAULT_BOOTSTRAP_FETCH_TIMEOUT_MS = 8_000;
 export const DEFAULT_TX_MAX_WAIT_MS = 10_000;
 export const DEFAULT_TX_TIMEOUT_MS = 60_000;
+export const DEFAULT_GEOREF_SNAPSHOT_DIR = path.resolve(
+  process.cwd(),
+  "prisma",
+  "data",
+  "georef"
+);
 
 export interface GeorefFetchResponse {
   ok: boolean;
@@ -616,4 +625,199 @@ export async function syncGeorefCatalog(
     batchSize: options.batchSize,
     onStageCompleted: options.onStageCompleted,
   });
+}
+
+export interface GeorefSnapshotMetadata {
+  source: string;
+  georefVersion?: string;
+  downloadedAt: string;
+  provincesUrl: string;
+  localitiesUrl: string;
+  provincesCount: number;
+  localitiesCount: number;
+  provincesBytes?: number;
+  localitiesBytes?: number;
+  provincesSha256?: string;
+  localitiesSha256?: string;
+}
+
+export interface SyncGeorefCatalogFromLocalOptions
+  extends Omit<SyncGeorefCatalogOptions, "fetcher" | "fetchTimeoutMs"> {
+  snapshotDir?: string;
+}
+
+export interface BootstrapLogger {
+  info: (message: string) => void;
+  warn: (message: string) => void;
+}
+
+export interface BootstrapGeorefCatalogOptions extends SyncGeorefCatalogOptions {
+  snapshotDir?: string;
+  logger?: BootstrapLogger;
+}
+
+export type BootstrapGeorefCatalogResult =
+  | {
+      source: "skipped";
+      existingProvincesCount: number;
+      existingLocalitiesCount: number;
+    }
+  | {
+      source: "remote";
+      result: SyncGeorefCatalogResult;
+    }
+  | {
+      source: "local_snapshot";
+      result: SyncGeorefCatalogResult;
+      remoteError: string;
+      snapshotDownloadedAt: string | null;
+    };
+
+/**
+ * Lee los metadatos (fecha de descarga, conteos y SHA-256) de la copia local de Georef.
+ */
+export async function readGeorefSnapshotMetadata(
+  snapshotDir: string = DEFAULT_GEOREF_SNAPSHOT_DIR
+): Promise<GeorefSnapshotMetadata | null> {
+  const metadataPath = path.join(snapshotDir, "metadata.json");
+  try {
+    const raw = await fs.readFile(metadataPath, "utf-8");
+    const parsed: unknown = JSON.parse(raw);
+    if (
+      typeof parsed !== "object" ||
+      parsed === null ||
+      typeof (parsed as Record<string, unknown>).downloadedAt !== "string"
+    ) {
+      return null;
+    }
+    return parsed as GeorefSnapshotMetadata;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Sincroniza el catálogo territorial leyendo los CSV oficiales guardados localmente.
+ * Reutiliza `syncGeorefCatalogFromCsv`, preservando exactamente las validaciones Zod,
+ * la protección del 90%, la transacción atómica y la baja lógica.
+ */
+export async function syncGeorefCatalogFromLocalFiles(
+  options: SyncGeorefCatalogFromLocalOptions = {}
+): Promise<SyncGeorefCatalogResult> {
+  const snapshotDir = options.snapshotDir ?? DEFAULT_GEOREF_SNAPSHOT_DIR;
+  const provincesPath = path.join(snapshotDir, "provincias.csv");
+  const localitiesPath = path.join(snapshotDir, "localidades.csv");
+
+  let provincesCsv: string;
+  let localitiesCsv: string;
+  try {
+    [provincesCsv, localitiesCsv] = await Promise.all([
+      fs.readFile(provincesPath, "utf-8"),
+      fs.readFile(localitiesPath, "utf-8"),
+    ]);
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new Error(
+      `No se pudo leer la copia local del catálogo Georef en '${snapshotDir}': ${detail}. Catálogo sin modificaciones.`
+    );
+  }
+
+  return syncGeorefCatalogFromCsv(provincesCsv, localitiesCsv, {
+    tx: options.tx,
+    force: options.force,
+    syncedAt: options.syncedAt,
+    batchSize: options.batchSize,
+    onStageCompleted: options.onStageCompleted,
+  });
+}
+
+export function resolveBootstrapFetchTimeoutMs(overrideMs?: number): number {
+  if (overrideMs !== undefined) {
+    return overrideMs;
+  }
+  const envVal = process.env.GEOREF_BOOTSTRAP_TIMEOUT_MS;
+  if (envVal !== undefined && envVal.trim().length > 0) {
+    const parsed = Number(envVal);
+    if (Number.isFinite(parsed) && parsed > 0) {
+      return parsed;
+    }
+  }
+  return DEFAULT_BOOTSTRAP_FETCH_TIMEOUT_MS;
+}
+
+const defaultBootstrapLogger: BootstrapLogger = {
+  info: (message) => console.log(message),
+  warn: (message) => console.warn(message),
+};
+
+/**
+ * Inicialización de arranque para el catálogo Georef:
+ * - Si el catálogo ya tiene provincias y localidades: no hace ninguna llamada externa.
+ * - Si está vacío: intenta descargar de Georef 2.1 con timeout corto; si falla o no hay
+ *   internet, carga desde la copia oficial guardada y deja una [ADVERTENCIA] en el log.
+ */
+export async function bootstrapGeorefCatalog(
+  options: BootstrapGeorefCatalogOptions = {}
+): Promise<BootstrapGeorefCatalogResult> {
+  const db = options.tx ?? prisma;
+  const logger = options.logger ?? defaultBootstrapLogger;
+  const snapshotDir = options.snapshotDir ?? DEFAULT_GEOREF_SNAPSHOT_DIR;
+
+  const [existingProvincesCount, existingLocalitiesCount] = await Promise.all([
+    db.georefProvince.count(),
+    db.georefLocality.count(),
+  ]);
+
+  if (existingProvincesCount > 0 && existingLocalitiesCount > 0) {
+    return {
+      source: "skipped",
+      existingProvincesCount,
+      existingLocalitiesCount,
+    };
+  }
+
+  const fetchTimeoutMs = resolveBootstrapFetchTimeoutMs(options.fetchTimeoutMs);
+
+  try {
+    logger.info(
+      `Catálogo Georef vacío. Intentando descarga oficial desde Georef 2.1 (tiempo límite: ${fetchTimeoutMs} ms)...`
+    );
+    const result = await syncGeorefCatalog({
+      tx: options.tx,
+      force: options.force,
+      syncedAt: options.syncedAt,
+      fetcher: options.fetcher,
+      fetchTimeoutMs,
+      batchSize: options.batchSize,
+      onStageCompleted: options.onStageCompleted,
+    });
+    return { source: "remote", result };
+  } catch (error: unknown) {
+    const remoteError = error instanceof Error ? error.message : String(error);
+    const metadata = await readGeorefSnapshotMetadata(snapshotDir);
+    const snapshotDownloadedAt = metadata?.downloadedAt ?? null;
+    const dateNote = snapshotDownloadedAt
+      ? `copia descargada el ${snapshotDownloadedAt}`
+      : "fecha de copia no disponible";
+
+    logger.warn(
+      `[ADVERTENCIA] No se pudo descargar Georef 2.1 desde internet (${remoteError}). Se cargará el catálogo desde la copia oficial local (${dateNote}).`
+    );
+
+    const result = await syncGeorefCatalogFromLocalFiles({
+      tx: options.tx,
+      force: options.force,
+      syncedAt: options.syncedAt,
+      batchSize: options.batchSize,
+      onStageCompleted: options.onStageCompleted,
+      snapshotDir,
+    });
+
+    return {
+      source: "local_snapshot",
+      result,
+      remoteError,
+      snapshotDownloadedAt,
+    };
+  }
 }

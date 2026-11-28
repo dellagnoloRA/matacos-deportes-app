@@ -29,9 +29,12 @@ docker compose rm -f app >nul 2>&1
 docker compose up -d
 
 echo.
-echo [3/3] Verificando migraciones y arranque del sistema...
+echo [3/3] Verificando migraciones, catalogo Georef, envios y arranque del sistema...
 timeout /t 6 /nobreak >nul
 docker compose exec -T app prisma migrate deploy >nul 2>&1
+echo       El contenedor verifica automaticamente al arrancar el catalogo Georef
+echo       (con respaldo local si no hay internet) y los metodos de envio iniciales.
+echo       Para consultar el registro de arranque ejecute: docker compose logs app
 
 echo.
 echo =======================================================================

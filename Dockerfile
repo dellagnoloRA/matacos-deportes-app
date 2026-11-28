@@ -39,6 +39,9 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 
 RUN pnpm build
+RUN pnpm bootstrap:build \
+  && mkdir -p /app/dist/bootstrap/node_modules \
+  && cp -rL /app/node_modules/zod /app/dist/bootstrap/node_modules/zod
 
 # 4. Etapa de ejecución (Runner producción ultra ligero)
 FROM node:22-alpine AS runner
@@ -57,11 +60,12 @@ RUN npm install -g prisma@6.19.3
 RUN addgroup --system --gid 1001 nodejs
 RUN adduser --system --uid 1001 nextjs
 
-# Copiar archivos estáticos, build standalone generado y esquema/migraciones de Prisma
+# Copiar archivos estáticos, build standalone generado, esquema/migraciones/datos Georef de Prisma y script de arranque compilado
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 COPY --from=builder --chown=nextjs:nodejs /app/prisma ./prisma
+COPY --from=builder --chown=nextjs:nodejs /app/dist/bootstrap ./dist/bootstrap
 COPY docker-entrypoint.sh ./docker-entrypoint.sh
 RUN mkdir -p /app/public/uploads/products /app/public/uploads/banners /app/public/uploads/comprobantes \
   && chown -R nextjs:nodejs /app/public/uploads \

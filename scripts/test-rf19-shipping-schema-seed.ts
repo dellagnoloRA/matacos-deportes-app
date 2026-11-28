@@ -516,10 +516,123 @@ async function runRf19ShippingSchemaSeedTests() {
       );
     });
 
+    // 3b. Localidad 34014020 existe pero está INACTIVA -> falla con error claro y no crea nada
+    await runInRolledBackTx(async (tx) => {
+      await tx.georefLocality.updateMany({ data: { active: false } });
+      await tx.georefProvince.updateMany({ data: { active: false } });
+      await syncGeorefCatalogFromCsv(provincesCsv, localitiesCsv, { tx });
+
+      await tx.shippingZoneEntry.deleteMany({
+        where: {
+          shippingMethod: {
+            systemKey: {
+              in: [
+                SHIPPING_SYSTEM_KEYS.RETIRO_LOCAL,
+                SHIPPING_SYSTEM_KEYS.CADETERIA_FORMOSA,
+              ],
+            },
+          },
+        },
+      });
+      await tx.shippingMethod.deleteMany({
+        where: {
+          systemKey: {
+            in: [
+              SHIPPING_SYSTEM_KEYS.RETIRO_LOCAL,
+              SHIPPING_SYSTEM_KEYS.CADETERIA_FORMOSA,
+            ],
+          },
+        },
+      });
+
+      // Desactivar únicamente la localidad 34014020 (existe en BD pero active = false)
+      await tx.georefLocality.update({
+        where: { id: FORMOSA_CAPITAL_LOCALITY_ID },
+        data: { active: false },
+      });
+
+      let inactiveLocError = "";
+      try {
+        await seedDefaultShippingMethods({ tx });
+      } catch (err: unknown) {
+        inactiveLocError = err instanceof Error ? err.message : String(err);
+      }
+
+      const retiroCreatedOnInactive = await tx.shippingMethod.findUnique({
+        where: { systemKey: SHIPPING_SYSTEM_KEYS.RETIRO_LOCAL },
+      });
+      const cadeteriaCreatedOnInactive = await tx.shippingMethod.findUnique({
+        where: { systemKey: SHIPPING_SYSTEM_KEYS.CADETERIA_FORMOSA },
+      });
+      const zoneCreatedOnInactive = await tx.shippingZoneEntry.findFirst({
+        where: {
+          localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+          shippingMethod: {
+            systemKey: SHIPPING_SYSTEM_KEYS.CADETERIA_FORMOSA,
+          },
+        },
+      });
+
+      assert(
+        inactiveLocError.includes(FORMOSA_CAPITAL_LOCALITY_ID) &&
+          inactiveLocError.toLowerCase().includes("inactiva") &&
+          inactiveLocError.includes("pnpm georef:sync") &&
+          retiroCreatedOnInactive === null &&
+          cadeteriaCreatedOnInactive === null &&
+          zoneCreatedOnInactive === null,
+        "Si la localidad 34014020 existe pero está inactiva, el seed falla con error claro y no crea métodos ni zonas",
+        JSON.stringify({
+          inactiveLocError,
+          retiroCreatedOnInactive,
+          cadeteriaCreatedOnInactive,
+          zoneCreatedOnInactive,
+        })
+      );
+    });
+
     // =========================================================================
     // 4. INTEGRIDAD REFERENCIAL (RESTRICT), SYNC CON BAJA LÓGICA Y ZONAS ÚNICAS
     // =========================================================================
     console.log("\n--- 4. ShippingZoneEntry: Restrict, sync con baja lógica e índices únicos parciales ---");
+
+    // 4.0 Verificar en pg_indexes la existencia exacta de los dos índices únicos parciales
+    const partialIndexes = await prisma.$queryRaw<
+      Array<{ indexname: string; indexdef: string }>
+    >`
+      SELECT indexname, indexdef
+      FROM pg_indexes
+      WHERE schemaname = current_schema()
+        AND tablename = 'ShippingZoneEntry'
+        AND indexname IN (
+          'ShippingZoneEntry_shippingMethodId_provinceId_provincia_key',
+          'ShippingZoneEntry_shippingMethodId_localityId_localidad_key'
+        )
+      ORDER BY indexname ASC
+    `;
+
+    const provPartialIdx = partialIndexes.find(
+      (idx) =>
+        idx.indexname ===
+        "ShippingZoneEntry_shippingMethodId_provinceId_provincia_key"
+    );
+    const locPartialIdx = partialIndexes.find(
+      (idx) =>
+        idx.indexname ===
+        "ShippingZoneEntry_shippingMethodId_localityId_localidad_key"
+    );
+
+    assert(
+      provPartialIdx !== undefined &&
+        provPartialIdx.indexdef.includes("CREATE UNIQUE INDEX") &&
+        provPartialIdx.indexdef.includes("WHERE") &&
+        provPartialIdx.indexdef.includes("PROVINCIA") &&
+        locPartialIdx !== undefined &&
+        locPartialIdx.indexdef.includes("CREATE UNIQUE INDEX") &&
+        locPartialIdx.indexdef.includes("WHERE") &&
+        locPartialIdx.indexdef.includes("LOCALIDAD"),
+      "pg_indexes confirma la existencia de los dos índices únicos parciales de ShippingZoneEntry (PROVINCIA y LOCALIDAD)",
+      JSON.stringify(partialIndexes)
+    );
 
     await runInRolledBackTx(async (tx) => {
       await tx.georefLocality.updateMany({ data: { active: false } });

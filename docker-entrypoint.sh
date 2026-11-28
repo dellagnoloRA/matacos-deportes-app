@@ -11,5 +11,10 @@ for i in 1 2 3 4 5; do
   sleep 2
 done
 
+echo "==> [Matacos POS] Verificando catalogo territorial Georef y metodos de envio..."
+if ! node ./dist/bootstrap/scripts/bootstrap-shipping.js; then
+  echo "==> [Matacos POS] [ADVERTENCIA] Error al inicializar catalogo Georef/envios; el servidor iniciara igualmente para no bloquear el mostrador."
+fi
+
 echo "==> [Matacos POS] Iniciando servidor Next.js..."
 exec node server.js

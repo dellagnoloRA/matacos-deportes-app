@@ -112,6 +112,11 @@ const SUITES = [
     rf: "RF-19 (Parte 2)",
     script: "scripts/test-rf19-shipping-schema-seed.ts",
   },
+  {
+    name: "Arranque Productivo, Respaldo CSV Georef y Seed de Envíos",
+    rf: "RF-19 (Parte 2b)",
+    script: "scripts/test-rf19-shipping-bootstrap.ts",
+  },
 ];
 
 async function main() {

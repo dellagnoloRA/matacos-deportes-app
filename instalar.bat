@@ -49,9 +49,15 @@ echo.
 echo Esperando inicializacion de la base de datos...
 timeout /t 8 /nobreak >nul
 
-:: PASO 5: Despliegue de estructura de tablas (Prisma Migrations)
+:: PASO 5: Despliegue de estructura de tablas (Prisma Migrations) e inicializacion automatica
 echo Aplicando esquema y migraciones de base de datos...
 docker compose exec -T app prisma migrate deploy
+
+echo.
+echo [INFO] El contenedor inicializa automaticamente al arrancar:
+echo        - Catalogo territorial oficial Georef (si no hay internet usa la copia local).
+echo        - Metodos de envio iniciales (Retiro en local y Cadeteria Formosa Capital).
+echo        Si desea revisar el detalle de arranque ejecute: docker compose logs app
 
 echo.
 echo =======================================================================

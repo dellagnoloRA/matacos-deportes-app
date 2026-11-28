@@ -4,7 +4,12 @@ import {
   ShippingZoneEntryKind,
   ShippingZoneMode,
 } from "@prisma/client";
-import { prisma } from "@/lib/prisma";
+import { prisma } from "../../lib/prisma";
+import {
+  bootstrapGeorefCatalog,
+  type BootstrapGeorefCatalogOptions,
+  type BootstrapGeorefCatalogResult,
+} from "./georefSyncService";
 
 export const FORMOSA_PROVINCE_ID = "34";
 export const FORMOSA_CAPITAL_LOCALITY_ID = "34014020";
@@ -42,6 +47,12 @@ async function seedDefaultShippingMethodsInTx(
   if (!formosaLocality) {
     throw new Error(
       `No se encontró la localidad oficial Formosa (ID ${FORMOSA_CAPITAL_LOCALITY_ID}) en el catálogo Georef. Ejecutá 'pnpm georef:sync' antes de sembrar los métodos de envío.`
+    );
+  }
+
+  if (!formosaLocality.active) {
+    throw new Error(
+      `La localidad oficial Formosa (ID ${FORMOSA_CAPITAL_LOCALITY_ID}) está inactiva en el catálogo Georef. Ejecutá 'pnpm georef:sync' antes de sembrar los métodos de envío.`
     );
   }
 
@@ -150,4 +161,25 @@ export async function seedDefaultShippingMethods(
     maxWait: 10_000,
     timeout: 30_000,
   });
+}
+
+export type BootstrapGeorefAndShippingOptions = BootstrapGeorefCatalogOptions;
+
+export interface BootstrapGeorefAndShippingResult {
+  georef: BootstrapGeorefCatalogResult;
+  shipping: SeedShippingMethodsResult;
+}
+
+/**
+ * Orquestación de arranque productivo (RF-19 Parte 2b):
+ * 1) Asegura que el catálogo Georef tenga datos (sin llamadas externas si ya está poblado;
+ *    si está vacío intenta Georef 2.1 con timeout corto y cae a la copia oficial local).
+ * 2) Siembra de forma idempotente los métodos de envío por systemKey.
+ */
+export async function bootstrapGeorefAndShipping(
+  options: BootstrapGeorefAndShippingOptions = {}
+): Promise<BootstrapGeorefAndShippingResult> {
+  const georef = await bootstrapGeorefCatalog(options);
+  const shipping = await seedDefaultShippingMethods({ tx: options.tx });
+  return { georef, shipping };
 }
