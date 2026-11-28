@@ -1,0 +1,13 @@
+{
+  "source": "Georef AR API v2.1 (datos.gob.ar)",
+  "georefVersion": "2.1",
+  "downloadedAt": "2026-11-28T20:29:36-03:00",
+  "provincesUrl": "https://apis.datos.gob.ar/georef/api/v2.1/provincias.csv",
+  "localitiesUrl": "https://apis.datos.gob.ar/georef/api/v2.1/localidades.csv",
+  "provincesCount": 24,
+  "localitiesCount": 4028,
+  "provincesBytes": 2830,
+  "localitiesBytes": 687110,
+  "provincesSha256": "07892ec27d23c76b8272e6be287eb1a52a4f7143483d34d74ac53dbecdebc1a8",
+  "localitiesSha256": "7743fd6a6af96fce138696680afe297e71fc41f37f8d1986b3763913d0c86197"
+}

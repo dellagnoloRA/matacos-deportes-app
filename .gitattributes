@@ -1,2 +1,5 @@
 # Fixture must keep exact bytes (UTF-8 BOM + CRLF); asserted by scripts/test-rf19-georef-catalog.ts
 scripts/fixtures/georef-provincias-edge-cases.csv -text
+
+# Copia oficial de Georef 2.1: preservar bytes originales para mantener coincidencia exacta de SHA-256 en Windows y Linux
+prisma/data/georef/*.csv -text
