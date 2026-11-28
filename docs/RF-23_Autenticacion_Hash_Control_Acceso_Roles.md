@@ -83,10 +83,13 @@ sequenceDiagram
 ```
 
 ### Detalle de Perfiles Base Inicializados (`prisma/seed.ts`)
-1. **Administrador (*Acceso Total*, `isSystem: true`):** Posee los **29 permisos** atómicos, incluyendo `inventario.costos`, `admin.usuarios` y `admin.perfiles`.
+1. **Administrador (*Acceso Total*, `isSystem: true`):** Posee todos los permisos atómicos del catálogo, incluyendo `inventario.costos`, `admin.usuarios`, `admin.perfiles` y `ecommerce.envios_configurar`.
 2. **Encargado de Local (*Supervisión*, `isSystem: true`):** Hereda los **9 permisos** de *Cajero Mostrador* vía `parentProfileId` y suma **7 permisos** de supervisión (`caja.auditoria_historial`, `caja.ver_teorico`, `inventario.ajuste_stock`, `inventario.etiquetas_codigos`, `inventario.alertas_stock`, `ecommerce.pedidos`, `reportes.ver_kpis`) = **16 permisos efectivos**.
 3. **Cajero Mostrador (*Caja y Cobro*, `isSystem: true`):** **9 permisos** directos de venta, cobro, arqueo ciego y reimpresión de tickets.
 4. **Vendedor Salón (*Salón de Ventas*, `isSystem: true`):** **3 permisos** directos (`pos.vender`, `caja.modificar_preventa`, `inventario.ver`).
+
+#### Permisos incorporados por requerimientos posteriores
+- **`ecommerce.envios_configurar`** (Módulo `ECOMMERCE` — RF-19): *Configurar métodos, tarifas y zonas de envío de la tienda online*. Asignado por defecto exclusivamente al perfil **Administrador**.
 
 ---
 

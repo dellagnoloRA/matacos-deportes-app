@@ -1,5 +1,9 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import {
+  SHIPPING_CONFIG_PERMISSION,
+  seedDefaultShippingMethods,
+} from "../src/server/services/shippingSeedService";
 
 const prisma = new PrismaClient();
 
@@ -323,6 +327,7 @@ async function main() {
     { code: "ecommerce.cupones", module: "ECOMMERCE", description: "Crear y gestionar cupones de descuento y promociones online" },
     { code: "ecommerce.clientes", module: "ECOMMERCE", description: "Visualizar cartera de clientes registrados en la tienda online" },
     { code: "ecommerce.resenas", module: "ECOMMERCE", description: "Moderar, ocultar y responder reseñas de clientes en la tienda online" },
+    { code: SHIPPING_CONFIG_PERMISSION, module: "ECOMMERCE", description: "Configurar métodos, tarifas y zonas de envío de la tienda online" },
     { code: "productos.descuento_bajo_costo", module: "PRODUCTOS", description: "Permite fijar precios promocionales inferiores al costo de reposición" },
 
     // REPORTES (Métricas de Negocio)
@@ -647,7 +652,14 @@ async function main() {
     });
   }
 
-  console.log("¡Esquema de seguridad, perfiles, cliente demo, planes de cuotas y permisos RF-23 sembrado con éxito!");
+  // 9. Métodos de envío configurables por defecto (RF-19 — requiere catálogo Georef)
+  console.log("Sembrando métodos de envío iniciales (RF-19)...");
+  const shippingSeedRes = await seedDefaultShippingMethods();
+  console.log(
+    `Métodos de envío: ${shippingSeedRes.createdCount} creados, ${shippingSeedRes.skippedCount} ya existentes.`
+  );
+
+  console.log("¡Esquema de seguridad, perfiles, cliente demo, planes de cuotas, envíos y permisos RF-23 sembrado con éxito!");
 }
 
 main()

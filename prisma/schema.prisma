@@ -75,6 +75,22 @@ enum FitFeedback {
   HOLGADO
 }
 
+enum ShippingMethodType {
+  DOMICILIO
+  RETIRO
+}
+
+enum ShippingZoneMode {
+  TODO_EL_PAIS
+  PROVINCIA_LOCALIDAD
+}
+
+enum ShippingZoneEntryKind {
+  PROVINCIA
+  LOCALIDAD
+  EXCLUSION_LOCALIDAD
+}
+
 model User {
   id                   String          @id @default(uuid())
   username             String?         @unique
@@ -342,6 +358,20 @@ model Sale {
   shippingBranchCode   String?         // Código oficial de la sucursal de Correo Argentino
   shippingBranchName   String?         // Nombre descriptivo de la sucursal de entrega
 
+  // Snapshot inmutable de envío configurable (RF-19 S8 — opcionales para preservar órdenes previas)
+  shippingMethodId     String?
+  shippingMethodRef    ShippingMethod?     @relation(fields: [shippingMethodId], references: [id], onDelete: Restrict)
+  shippingMethodName   String?
+  shippingMethodType   ShippingMethodType?
+  shippingFreeApplied  Boolean?
+  shippingZoneMatched  String?
+  shippingProvinceId   String?
+  shippingProvince     GeorefProvince?     @relation("SaleShippingProvince", fields: [shippingProvinceId], references: [id], onDelete: Restrict)
+  shippingProvinceName String?
+  shippingLocalityId   String?
+  shippingLocality     GeorefLocality?     @relation("SaleShippingLocality", fields: [shippingLocalityId], references: [id], onDelete: Restrict)
+  shippingLocalityName String?
+
   channel       String        @default("MOSTRADOR") // MOSTRADOR o WEB
   status        SaleStatus    @default(COMPLETADA)
   reservedUntil DateTime?     // Límite de reserva temporal de stock (TTL 15m en canal WEB)
@@ -378,6 +408,7 @@ model Sale {
 
   @@index([status])
   @@index([channel, status, reservedUntil])
+  @@index([shippingMethodId])
 }
 
 model SaleItem {
@@ -670,28 +701,81 @@ model RevocationRequest {
 // =========================================================================
 
 model GeorefProvince {
-  id         String           @id // ID oficial de Georef (2 dígitos, ej. "34")
-  name       String           // nombre tal como lo devuelve Georef (ej. "Formosa")
-  fullName   String           // nombre_completo de Georef
-  isoId      String?          // iso_id (ej. "AR-P"), opcional
-  active     Boolean          @default(true)
-  syncedAt   DateTime
-  localities GeorefLocality[]
+  id                  String              @id // ID oficial de Georef (2 dígitos, ej. "34")
+  name                String              // nombre tal como lo devuelve Georef (ej. "Formosa")
+  fullName            String              // nombre_completo de Georef
+  isoId               String?             // iso_id (ej. "AR-P"), opcional
+  active              Boolean             @default(true)
+  syncedAt            DateTime
+  localities          GeorefLocality[]
+  shippingZoneEntries ShippingZoneEntry[]
+  shippingSales       Sale[]              @relation("SaleShippingProvince")
 
   @@index([active, name])
 }
 
 model GeorefLocality {
-  id             String         @id // ID oficial de Georef (8 dígitos, ej. "34049010")
-  provinceId     String
-  province       GeorefProvince @relation(fields: [provinceId], references: [id], onDelete: Restrict)
-  name           String         // nombre tal como lo devuelve Georef (ej. "Clorinda")
-  category       String         // categoria de Georef (ej. "Localidad simple")
-  departmentId   String?        // departamento_id (opcional para casos sin departamento en Georef)
-  departmentName String?        // departamento_nombre (visualización y desambiguación)
-  active         Boolean        @default(true)
-  syncedAt       DateTime
+  id                  String              @id // ID oficial de Georef (8 dígitos, ej. "34049010")
+  provinceId          String
+  province            GeorefProvince      @relation(fields: [provinceId], references: [id], onDelete: Restrict)
+  name                String              // nombre tal como lo devuelve Georef (ej. "Clorinda")
+  category            String              // categoria de Georef (ej. "Localidad simple")
+  departmentId        String?             // departamento_id (opcional para casos sin departamento en Georef)
+  departmentName      String?             // departamento_nombre (visualización y desambiguación)
+  active              Boolean             @default(true)
+  syncedAt            DateTime
+  shippingZoneEntries ShippingZoneEntry[]
+  shippingSales       Sale[]              @relation("SaleShippingLocality")
 
   @@index([provinceId])
   @@index([provinceId, active, name])
+}
+
+// =========================================================================
+// MÉTODOS Y ZONAS DE ENVÍO CONFIGURABLES (RF-19 S1–S4, S9, S17, S20)
+// =========================================================================
+
+model ShippingMethod {
+  id                     String              @id @default(uuid())
+  systemKey              String?             @unique // Clave estable para métodos sembrados (ej. "RETIRO_LOCAL", "CADETERIA_FORMOSA")
+  name                   String
+  description            String?
+  active                 Boolean             @default(true)
+  displayOrder           Int                 @default(0)
+  type                   ShippingMethodType
+  price                  Decimal             @db.Decimal(12, 2)
+  estimatedDaysMin       Int
+  estimatedDaysMax       Int
+  minOrderAmount         Decimal?            @db.Decimal(12, 2)
+  maxOrderAmount         Decimal?            @db.Decimal(12, 2)
+  freeShippingFromAmount Decimal?            @db.Decimal(12, 2)
+  trackingUrlTemplate    String?
+  zoneMode               ShippingZoneMode
+  zoneEntries            ShippingZoneEntry[]
+  sales                  Sale[]
+  createdAt              DateTime            @default(now())
+  updatedAt              DateTime            @updatedAt
+
+  @@index([active, displayOrder])
+}
+
+model ShippingZoneEntry {
+  id               String                @id @default(uuid())
+  shippingMethodId String
+  shippingMethod   ShippingMethod        @relation(fields: [shippingMethodId], references: [id], onDelete: Cascade)
+  kind             ShippingZoneEntryKind
+  provinceId       String
+  province         GeorefProvince        @relation(fields: [provinceId], references: [id], onDelete: Restrict)
+  localityId       String?
+  locality         GeorefLocality?       @relation(fields: [localityId], references: [id], onDelete: Restrict)
+  parentEntryId    String?
+  parentEntry      ShippingZoneEntry?    @relation("ZoneEntryExclusions", fields: [parentEntryId], references: [id], onDelete: Cascade)
+  exclusions       ShippingZoneEntry[]   @relation("ZoneEntryExclusions")
+  createdAt        DateTime              @default(now())
+
+  @@unique([parentEntryId, localityId])
+  @@index([shippingMethodId])
+  @@index([provinceId])
+  @@index([localityId])
+  @@index([parentEntryId])
 }

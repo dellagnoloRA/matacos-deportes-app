@@ -107,6 +107,11 @@ const SUITES = [
     rf: "RF-19 (S15/S16)",
     script: "scripts/test-rf19-georef-catalog.ts",
   },
+  {
+    name: "Esquema, Migración y Seed de Envíos Configurables",
+    rf: "RF-19 (Parte 2)",
+    script: "scripts/test-rf19-shipping-schema-seed.ts",
+  },
 ];
 
 async function main() {
