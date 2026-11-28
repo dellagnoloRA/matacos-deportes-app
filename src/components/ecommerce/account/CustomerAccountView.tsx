@@ -20,6 +20,8 @@ import {
   Loader2,
   Trash2,
   CreditCard,
+  HelpCircle,
+  Star,
 } from "lucide-react";
 import { EcommerceHeader } from "@/components/ecommerce/EcommerceHeader";
 import { EcommerceFooter } from "@/components/ecommerce/EcommerceFooter";
@@ -37,7 +39,13 @@ import { formatCurrency } from "@/lib/utils";
 import { useCartStore } from "@/store/cartStore";
 import { useCustomerStore } from "@/store/customerStore";
 
-export type AccountTab = "pedidos" | "perfil" | "favoritos";
+export type AccountTab =
+  | "compras"
+  | "favoritos"
+  | "pedidos"
+  | "preguntas"
+  | "opiniones"
+  | "perfil";
 
 interface CustomerAccountViewProps {
   initialCustomer: CustomerProfileDTO;
@@ -292,37 +300,24 @@ export function CustomerAccountView({
         )}
 
         {/* Navigation Tabs */}
-        <div className="flex items-center gap-2 overflow-x-auto pb-1">
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
           <button
             type="button"
-            onClick={() => setActiveTab("pedidos")}
-            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 transition-all cursor-pointer ${
-              activeTab === "pedidos"
+            onClick={() => setActiveTab("compras")}
+            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === "compras"
                 ? "bg-slate-950 text-white shadow-xs"
                 : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
             }`}
           >
             <Package className="w-4 h-4" />
-            <span>Mis Pedidos ({orders.length})</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab("perfil")}
-            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 transition-all cursor-pointer ${
-              activeTab === "perfil"
-                ? "bg-slate-950 text-white shadow-xs"
-                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
-            }`}
-          >
-            <User className="w-4 h-4" />
-            <span>Mis Datos y Dirección</span>
+            <span>Compras ({orders.length})</span>
           </button>
 
           <button
             type="button"
             onClick={() => setActiveTab("favoritos")}
-            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 transition-all cursor-pointer ${
+            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
               activeTab === "favoritos"
                 ? "bg-slate-950 text-white shadow-xs"
                 : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
@@ -331,10 +326,62 @@ export function CustomerAccountView({
             <Heart className="w-4 h-4" />
             <span>Favoritos ({favorites.length})</span>
           </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("pedidos")}
+            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === "pedidos"
+                ? "bg-slate-950 text-white shadow-xs"
+                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            <Truck className="w-4 h-4" />
+            <span>Pedidos ({orders.length})</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("preguntas")}
+            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === "preguntas"
+                ? "bg-slate-950 text-white shadow-xs"
+                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            <HelpCircle className="w-4 h-4" />
+            <span>Preguntas frecuentes</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("opiniones")}
+            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === "opiniones"
+                ? "bg-slate-950 text-white shadow-xs"
+                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            <Star className="w-4 h-4" />
+            <span>Opiniones</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab("perfil")}
+            className={`px-4 py-2.5 rounded-xl text-xs font-extrabold uppercase tracking-wider inline-flex items-center gap-2 transition-all cursor-pointer whitespace-nowrap ${
+              activeTab === "perfil"
+                ? "bg-slate-950 text-white shadow-xs"
+                : "bg-white text-slate-700 border border-slate-200 hover:bg-slate-100"
+            }`}
+          >
+            <User className="w-4 h-4" />
+            <span>Mis Datos y Dirección</span>
+          </button>
         </div>
 
-        {/* TAB 1: MIS PEDIDOS */}
-        {activeTab === "pedidos" && (
+        {/* TAB 1: COMPRAS / PEDIDOS */}
+        {(activeTab === "compras" || activeTab === "pedidos") && (
           <div className="space-y-4">
             {orders.length === 0 ? (
               <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-4">
@@ -578,15 +625,19 @@ export function CustomerAccountView({
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1">
-                    Nombre y Apellido *
+                    Nombre de usuario o Nombre y Apellido *
                   </label>
                   <input
                     type="text"
                     value={name}
                     onChange={(e) => setName(e.target.value)}
                     required
+                    placeholder="Tu nombre o usuario visible"
                     className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-xs sm:text-sm focus:outline-none focus:border-slate-900"
                   />
+                  <span className="text-[11px] text-slate-400 mt-1 block">
+                    Este nombre es el que verás en tu cuenta y en tus reseñas.
+                  </span>
                 </div>
 
                 <div>
@@ -685,11 +736,29 @@ export function CustomerAccountView({
           </div>
         )}
 
-        {/* TAB 3: FAVORITOS */}
+        {/* TAB 3: FAVORITOS (Diseño estilo Mercado Libre) */}
         {activeTab === "favoritos" && (
-          <div>
+          <div className="bg-white rounded-2xl border border-slate-200/90 shadow-2xs overflow-hidden">
+            {/* Cabecera de la sección Favoritos */}
+            <div className="px-6 py-5 border-b border-slate-200 flex flex-wrap items-center justify-between gap-4">
+              <div>
+                <h1 className="text-xl font-bold text-slate-900 tracking-tight">
+                  Favoritos
+                </h1>
+                <div className="mt-4 flex items-center gap-6">
+                  <button
+                    type="button"
+                    className="text-sm font-semibold text-emerald-800 border-b-2 border-emerald-700 pb-2 cursor-pointer transition-colors"
+                  >
+                    Mis favoritos ({favorites.length})
+                  </button>
+                </div>
+              </div>
+            </div>
+
+            {/* Listado de productos o estado vacío */}
             {favorites.length === 0 ? (
-              <div className="bg-white rounded-3xl border border-slate-200 p-12 text-center space-y-4">
+              <div className="p-12 text-center space-y-4">
                 <div className="w-16 h-16 rounded-full bg-slate-100 mx-auto flex items-center justify-center text-slate-400">
                   <Heart className="w-8 h-8" />
                 </div>
@@ -703,55 +772,204 @@ export function CustomerAccountView({
                 </div>
                 <Link
                   href="/catalogo"
-                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-slate-900 text-white font-bold text-xs uppercase tracking-wider"
+                  className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-slate-900 text-white font-bold text-xs uppercase tracking-wider hover:bg-slate-800 transition-colors"
                 >
                   <span>Explorar Catálogo</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+              <div className="divide-y divide-slate-100">
                 {favorites.map((fav) => (
                   <div
                     key={fav.productId}
-                    className="bg-white rounded-2xl border border-slate-200 p-4 flex gap-4 items-center justify-between"
+                    className="p-5 sm:p-6 flex flex-col sm:flex-row gap-5 sm:gap-6 hover:bg-slate-50/50 transition-colors group"
                   >
+                    {/* Imagen del producto */}
                     <Link
                       href={`/productos/${fav.productId}`}
-                      className="w-20 h-20 rounded-xl bg-slate-50 border border-slate-100 p-2 shrink-0 flex items-center justify-center"
+                      className="w-28 h-28 sm:w-36 sm:h-36 shrink-0 bg-white border border-slate-100 rounded-xl p-2 flex items-center justify-center overflow-hidden hover:border-slate-300 transition-colors"
                     >
                       <img
                         src={fav.imageUrl || "/placeholder-product.svg"}
                         alt={fav.name}
-                        className="w-full h-full object-contain"
+                        className="w-full h-full object-contain group-hover:scale-105 transition-transform duration-300"
                       />
                     </Link>
-                    <div className="flex-1 min-w-0 space-y-1">
-                      <span className="text-[10px] font-bold uppercase text-slate-400 block">
-                        {fav.brandName}
-                      </span>
-                      <Link
-                        href={`/productos/${fav.productId}`}
-                        className="text-xs font-bold text-slate-900 hover:text-[#00A811] line-clamp-2 block"
-                      >
-                        {fav.name}
-                      </Link>
-                      <span className="text-sm font-black text-[#00A811] block">
-                        {formatCurrency(fav.price)}
-                      </span>
+
+                    {/* Información y acciones estilo Mercado Libre */}
+                    <div className="flex-1 min-w-0 flex flex-col justify-between">
+                      <div className="space-y-1.5">
+                        {/* Marca */}
+                        {fav.brandName && (
+                          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400 block">
+                            {fav.brandName}
+                          </span>
+                        )}
+
+                        {/* Título */}
+                        <Link
+                          href={`/productos/${fav.productId}`}
+                          className="text-sm sm:text-base font-normal text-slate-900 hover:text-emerald-800 transition-colors line-clamp-2 leading-snug"
+                        >
+                          {fav.name}
+                        </Link>
+
+                        {/* Precio */}
+                        <div className="pt-1 flex items-baseline gap-2">
+                          <span className="text-xl sm:text-2xl font-light text-slate-900 tracking-tight">
+                            {formatCurrency(fav.price)}
+                          </span>
+                        </div>
+
+                        {/* Estado de stock */}
+                        <div className="pt-0.5">
+                          {fav.isAvailable ? (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-emerald-800">
+                              <span className="w-1.5 h-1.5 rounded-full bg-emerald-600" />
+                              Stock disponible
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-400">
+                              Sin stock temporal
+                            </span>
+                          )}
+                        </div>
+                      </div>
+
+                      {/* Enlaces de acciones inferiores */}
+                      <div className="mt-4 pt-2 flex items-center gap-4 text-xs font-semibold">
+                        <Link
+                          href={`/productos/${fav.productId}`}
+                          className="text-emerald-700 hover:text-emerald-900 transition-colors"
+                        >
+                          Ver detalle
+                        </Link>
+                        <span className="text-slate-300">•</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRemoveFavorite(fav.productId)}
+                          className="text-emerald-700 hover:text-red-600 transition-colors cursor-pointer"
+                        >
+                          Eliminar
+                        </button>
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleRemoveFavorite(fav.productId)}
-                      className="p-2 text-slate-400 hover:text-red-600 rounded-lg hover:bg-red-50 transition-colors cursor-pointer"
-                      title="Quitar de favoritos"
-                    >
-                      <Trash2 className="w-4 h-4" />
-                    </button>
                   </div>
                 ))}
               </div>
             )}
+          </div>
+        )}
+
+        {/* TAB 4: PREGUNTAS FRECUENTES */}
+        {activeTab === "preguntas" && (
+          <div className="bg-white rounded-3xl border border-slate-200 p-8 sm:p-12 space-y-6">
+            <div className="flex items-center gap-4 border-b border-slate-100 pb-6">
+              <div className="w-12 h-12 rounded-2xl bg-emerald-50 text-[#00A811] flex items-center justify-center shrink-0">
+                <HelpCircle className="w-6 h-6" />
+              </div>
+              <div>
+                <h2 className="text-lg font-black text-slate-900">
+                  Preguntas Frecuentes
+                </h2>
+                <p className="text-xs text-slate-500">
+                  Respuestas rápidas sobre tus compras, formas de pago, retiros y envíos en Matacos Deportes.
+                </p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-5 rounded-2xl bg-slate-50 border border-slate-100 space-y-2">
+                <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
+                  <Truck className="w-4 h-4 text-[#00A811]" />
+                  <span>¿Cómo retiro mi compra en Saavedra 241?</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  El retiro en nuestro salón es 100% gratuito. Una vez acreditado tu pago, preparamos tu pedido y te avisamos cuando esté listo con tu DNI y número de orden.
+                </p>
+              </div>
+
+              <div className="p-5 rounded-2xl bg-slate-50 border border-slate-100 space-y-2">
+                <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
+                  <CreditCard className="w-4 h-4 text-[#00A811]" />
+                  <span>¿Cuáles son los medios de pago aceptados?</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Podés pagar con Mercado Pago (tarjetas de débito, crédito en 3 y 6 cuotas) o mediante transferencia bancaria con descuento especial.
+                </p>
+              </div>
+
+              <div className="p-5 rounded-2xl bg-slate-50 border border-slate-100 space-y-2">
+                <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
+                  <Package className="w-4 h-4 text-[#00A811]" />
+                  <span>¿Cuánto demora el despacho de envíos?</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Despachamos por Correo Argentino a todo el país y por cadetería express dentro de Formosa Capital en menos de 24 horas hábiles.
+                </p>
+              </div>
+
+              <div className="p-5 rounded-2xl bg-slate-50 border border-slate-100 space-y-2">
+                <div className="flex items-center gap-2 text-slate-900 font-bold text-sm">
+                  <MessageCircle className="w-4 h-4 text-[#00A811]" />
+                  <span>¿Cómo solicito un cambio de talle o modelo?</span>
+                </div>
+                <p className="text-xs text-slate-600 leading-relaxed">
+                  Tenés 30 días corridos para solicitar cambios en artículos sin uso y con etiqueta original, tanto en el local como coordinando por WhatsApp.
+                </p>
+              </div>
+            </div>
+
+            <div className="pt-4 flex flex-wrap items-center justify-between gap-4 border-t border-slate-100">
+              <span className="text-xs text-slate-500 font-medium">
+                ¿Tenés otra consulta que no figura acá?
+              </span>
+              <div className="flex items-center gap-3">
+                <Link
+                  href="/preguntas-frecuentes"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl border border-slate-200 text-xs font-bold text-slate-700 hover:bg-slate-50 transition-colors"
+                >
+                  <span>Ver todas las preguntas</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </Link>
+                <a
+                  href="https://wa.me/5493704287158?text=Hola%20Matacos%20Deportes!%20Tengo%20una%20consulta."
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#00D615] hover:bg-[#00c013] text-black text-xs font-bold transition-colors"
+                >
+                  <MessageCircle className="w-3.5 h-3.5" />
+                  <span>Escribinos por WhatsApp</span>
+                </a>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* TAB 5: OPINIONES */}
+        {activeTab === "opiniones" && (
+          <div className="bg-white rounded-3xl border border-slate-200 p-8 sm:p-12 text-center space-y-4">
+            <div className="w-16 h-16 rounded-full bg-amber-50 text-amber-500 mx-auto flex items-center justify-center">
+              <Star className="w-8 h-8 fill-amber-400" />
+            </div>
+            <div className="space-y-1">
+              <h2 className="text-base font-black text-slate-900">
+                Tus Opiniones y Reseñas
+              </h2>
+              <p className="text-xs text-slate-500 max-w-md mx-auto">
+                Aquí vas a poder consultar y gestionar las valoraciones que dejaste sobre los artículos comprados en Matacos Deportes.
+              </p>
+            </div>
+            <div className="pt-2">
+              <Link
+                href="/catalogo"
+                className="inline-flex items-center gap-2 px-6 py-3 rounded-xl bg-slate-900 text-white font-bold text-xs uppercase tracking-wider hover:bg-slate-800 transition-colors"
+              >
+                <span>Explorar artículos para opinar</span>
+                <ArrowRight className="w-4 h-4" />
+              </Link>
+            </div>
           </div>
         )}
       </main>

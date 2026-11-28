@@ -34,7 +34,6 @@ export function AuthView({
   const [loginEmail, setLoginEmail] = useState("");
   const [loginPassword, setLoginPassword] = useState("");
   const [showLoginPassword, setShowLoginPassword] = useState(false);
-  const [acceptTermsLogin, setAcceptTermsLogin] = useState(true);
 
   // Form states - Register
   const [regNombre, setRegNombre] = useState("");
@@ -66,14 +65,6 @@ export function AuthView({
       setNotification({
         type: "error",
         message: "Por favor ingresá tu correo electrónico o usuario y tu contraseña.",
-      });
-      return;
-    }
-
-    if (!acceptTermsLogin) {
-      setNotification({
-        type: "error",
-        message: "Debés aceptar los Términos del servicio para continuar.",
       });
       return;
     }
@@ -327,7 +318,7 @@ export function AuthView({
                     onChange={(e) => setLoginPassword(e.target.value)}
                     placeholder="Ingresá tu contraseña"
                     disabled={isPending}
-                    className="w-full px-3 py-2 sm:py-2.5 rounded-lg border border-slate-200 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 transition-colors bg-white pr-9 shadow-2xs"
+                    className="w-full px-3 py-2 sm:py-2.5 rounded-lg border border-slate-200 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 transition-colors bg-white pr-9 shadow-2xs [&::-ms-reveal]:hidden [&::-ms-clear]:hidden"
                     required
                   />
                   <button
@@ -342,20 +333,6 @@ export function AuthView({
                     )}
                   </button>
                 </div>
-              </div>
-
-              <div className="pt-0.5">
-                <label className="flex items-start gap-2 text-[11px] sm:text-xs text-slate-600 cursor-pointer select-none">
-                  <input
-                    type="checkbox"
-                    checked={acceptTermsLogin}
-                    onChange={(e) => setAcceptTermsLogin(e.target.checked)}
-                    className="w-3.5 h-3.5 rounded text-slate-900 focus:ring-slate-500 mt-0.5 cursor-pointer shrink-0"
-                  />
-                  <span className="leading-tight">
-                    Acepto los términos del servicio y políticas de privacidad
-                  </span>
-                </label>
               </div>
 
               <button
@@ -485,7 +462,7 @@ export function AuthView({
                     placeholder="Creá tu contraseña"
                     minLength={6}
                     disabled={isPending}
-                    className="w-full px-3 py-1.5 sm:py-2 rounded-lg border border-slate-200 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 transition-colors bg-white pr-9 shadow-2xs"
+                    className="w-full px-3 py-1.5 sm:py-2 rounded-lg border border-slate-200 text-xs sm:text-sm placeholder:text-slate-400 focus:outline-none focus:border-slate-900 focus:ring-1 focus:ring-slate-900 transition-colors bg-white pr-9 shadow-2xs [&::-ms-reveal]:hidden [&::-ms-clear]:hidden"
                     required
                   />
                   <button

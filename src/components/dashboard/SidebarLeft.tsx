@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import Link from "next/link";
 import { getCurrentUserAction, logoutAction } from "@/server/actions/authActions";
 import { SessionPayload } from "@/lib/session";
 import {
@@ -26,6 +27,7 @@ import {
   Sparkles,
   Percent,
   CreditCard,
+  MessageSquare,
 } from "lucide-react";
 
 interface SidebarLeftProps {
@@ -60,7 +62,7 @@ export function SidebarLeft({
 
   const hasPerm = (code: string) => {
     if (!currentUser) return false;
-    if (currentUser.role === "ADMIN") return true;
+    if (currentUser.role === "ADMIN" || (currentUser.level ?? 0) >= 100) return true;
     return currentUser.permissions?.includes(code) ?? false;
   };
 
@@ -350,6 +352,45 @@ export function SidebarLeft({
             </span>
           </button>
 
+          {/* 6b. Reseñas Web (Moderación y Respuestas Oficiales - RBAC ecommerce.resenas) */}
+          {hasPerm("ecommerce.resenas") && (
+            <button
+              type="button"
+              aria-current={
+                activeItem === "admin-resenas" || activeItem === "resenas"
+                  ? "page"
+                  : undefined
+              }
+              onClick={() => handleItemClick("admin-resenas")}
+              className={`flex items-center justify-between w-full py-3 px-3.5 rounded-2xl transition-all font-semibold ${
+                activeItem === "admin-resenas" || activeItem === "resenas"
+                  ? "bg-[#c2f25b] text-slate-950 font-bold shadow-md"
+                  : "text-emerald-100 hover:bg-white/10 hover:text-white"
+              }`}
+            >
+              <div className="flex items-center gap-3">
+                <MessageSquare
+                  aria-hidden="true"
+                  className={`w-4 h-4 ${
+                    activeItem === "admin-resenas" || activeItem === "resenas"
+                      ? "text-slate-950"
+                      : "text-emerald-300"
+                  }`}
+                />
+                <span>Reseñas Web</span>
+              </div>
+              <span
+                className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider ${
+                  activeItem === "admin-resenas" || activeItem === "resenas"
+                    ? "bg-slate-950/15 text-slate-950"
+                    : "text-emerald-400/60"
+                }`}
+              >
+                Moderación
+              </span>
+            </button>
+          )}
+
           {/* 7. Administración (Personal, Perfiles, Banners, Promociones y Configuración) */}
           {(hasPerm("admin.usuarios") || hasPerm("admin.perfiles") || hasPerm("ecommerce.banners")) && (
             <div className="space-y-1 pt-1.5 border-t border-emerald-900/40">
@@ -477,14 +518,26 @@ export function SidebarLeft({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={handleLogout}
-            title="Cerrar Sesión"
-            className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-white/10 rounded-xl transition-all shrink-0 cursor-pointer"
-          >
-            <LogOut className="w-4 h-4" />
-          </button>
+          <div className="flex items-center gap-1 shrink-0">
+            <Link
+              href="/"
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Ir a la Tienda Web (abre en nueva pestaña)"
+              className="p-1.5 text-emerald-300 hover:text-white hover:bg-white/10 rounded-xl transition-all cursor-pointer flex items-center justify-center"
+            >
+              <Globe className="w-4 h-4" />
+            </Link>
+
+            <button
+              type="button"
+              onClick={handleLogout}
+              title="Cerrar Sesión"
+              className="p-1.5 text-slate-400 hover:text-rose-400 hover:bg-white/10 rounded-xl transition-all cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
+            </button>
+          </div>
         </div>
       </div>
     </aside>
