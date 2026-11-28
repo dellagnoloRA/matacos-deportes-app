@@ -1,0 +1,2 @@
+# Fixture must keep exact bytes (UTF-8 BOM + CRLF); asserted by scripts/test-rf19-georef-catalog.ts
+scripts/fixtures/georef-provincias-edge-cases.csv -text
