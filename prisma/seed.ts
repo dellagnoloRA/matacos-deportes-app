@@ -1,6 +1,7 @@
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
 import {
+  FORMOSA_CAPITAL_LOCALITY_ID,
   SHIPPING_CONFIG_PERMISSION,
   seedDefaultShippingMethods,
 } from "../src/server/services/shippingSeedService";
@@ -653,11 +654,21 @@ async function main() {
   }
 
   // 9. Métodos de envío configurables por defecto (RF-19 — requiere catálogo Georef)
-  console.log("Sembrando métodos de envío iniciales (RF-19)...");
-  const shippingSeedRes = await seedDefaultShippingMethods();
-  console.log(
-    `Métodos de envío: ${shippingSeedRes.createdCount} creados, ${shippingSeedRes.skippedCount} ya existentes.`
-  );
+  const formosaLocality = await prisma.georefLocality.findUnique({
+    where: { id: FORMOSA_CAPITAL_LOCALITY_ID },
+    select: { id: true },
+  });
+  if (!formosaLocality) {
+    console.warn(
+      "[ADVERTENCIA] Catálogo Georef vacío: se omite el seed de métodos de envío. Ejecutá `pnpm georef:sync` y luego `pnpm shipping:seed`."
+    );
+  } else {
+    console.log("Sembrando métodos de envío iniciales (RF-19)...");
+    const shippingSeedRes = await seedDefaultShippingMethods();
+    console.log(
+      `Métodos de envío: ${shippingSeedRes.createdCount} creados, ${shippingSeedRes.skippedCount} ya existentes.`
+    );
+  }
 
   console.log("¡Esquema de seguridad, perfiles, cliente demo, planes de cuotas, envíos y permisos RF-23 sembrado con éxito!");
 }
