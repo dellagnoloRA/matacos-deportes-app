@@ -102,6 +102,11 @@ const SUITES = [
     rf: "RF-19 / RF-25",
     script: "scripts/test-rf19-rf25-shipping-logistics.ts",
   },
+  {
+    name: "Catálogo Territorial Oficial (Georef 2.1)",
+    rf: "RF-19 (S15/S16)",
+    script: "scripts/test-rf19-georef-catalog.ts",
+  },
 ];
 
 async function main() {

@@ -664,3 +664,34 @@ model RevocationRequest {
   @@index([orderCode])
   @@index([customerEmail])
 }
+
+// =========================================================================
+// CATÁLOGO TERRITORIAL OFICIAL (GEOREF 2.1 — RF-19 S15 / S16)
+// =========================================================================
+
+model GeorefProvince {
+  id         String           @id // ID oficial de Georef (2 dígitos, ej. "34")
+  name       String           // nombre tal como lo devuelve Georef (ej. "Formosa")
+  fullName   String           // nombre_completo de Georef
+  isoId      String?          // iso_id (ej. "AR-P"), opcional
+  active     Boolean          @default(true)
+  syncedAt   DateTime
+  localities GeorefLocality[]
+
+  @@index([active, name])
+}
+
+model GeorefLocality {
+  id             String         @id // ID oficial de Georef (8 dígitos, ej. "34049010")
+  provinceId     String
+  province       GeorefProvince @relation(fields: [provinceId], references: [id], onDelete: Restrict)
+  name           String         // nombre tal como lo devuelve Georef (ej. "Clorinda")
+  category       String         // categoria de Georef (ej. "Localidad simple")
+  departmentId   String?        // departamento_id (opcional para casos sin departamento en Georef)
+  departmentName String?        // departamento_nombre (visualización y desambiguación)
+  active         Boolean        @default(true)
+  syncedAt       DateTime
+
+  @@index([provinceId])
+  @@index([provinceId, active, name])
+}
