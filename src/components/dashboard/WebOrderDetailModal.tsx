@@ -26,7 +26,6 @@ import {
 import {
   WebOrderDTO,
   updateWebOrderShippingStatusAction,
-  generateShippingLabelAction,
   cancelWebOrderAction,
   verifyWebOrderTransferPaymentAction,
 } from "@/server/actions/ecommerce/webOrdersActions";
@@ -60,7 +59,6 @@ export function WebOrderDetailModal({
   const [notes, setNotes] = useState("");
   const [notifyCustomer, setNotifyCustomer] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [isGeneratingLabel, setIsGeneratingLabel] = useState(false);
   const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
   const [cancelReason, setCancelReason] = useState("");
   const [isCancelling, setIsCancelling] = useState(false);
@@ -101,15 +99,11 @@ export function WebOrderDetailModal({
     order.shippingStatus === "ENTREGADO" ||
     order.shippingStatus === "CANCELADO" ||
     order.status === "CANCELADA";
-  const effectiveTrackingUrl =
-    order.shippingTrackingUrl || order.correoArgentinoTrackingUrl;
+  const effectiveTrackingUrl = order.shippingTrackingUrl;
   const previewTrackingUrl = buildTrackingUrl(
     trackingCode,
     order.trackingUrlTemplate
   );
-  const isLegacyCorreoOrder =
-    !order.shippingMethodId &&
-    order.shippingMethod.startsWith("CORREO_ARGENTINO");
 
   const getOptionLabel = (status: ShippingStatusValue): string => {
     switch (status) {
@@ -184,47 +178,6 @@ export function WebOrderDetailModal({
       });
     } finally {
       setIsSubmitting(false);
-    }
-  };
-
-  const handleGenerateLabel = async () => {
-    if (order.status !== "COMPLETADA") {
-      setFeedback({
-        type: "error",
-        message:
-          "No se puede generar la guía de Correo Argentino para una orden con pago pendiente de verificación.",
-      });
-      return;
-    }
-    setIsGeneratingLabel(true);
-    setFeedback(null);
-    try {
-      const res = await generateShippingLabelAction({
-        orderId: order.id,
-        operatorName: "Operador Mostrador Saavedra 241",
-      });
-      if (res.success && res.data) {
-        onOrderUpdated(res.data);
-        setTrackingCode(res.trackingNumber || res.data.shippingTrackingCode || "");
-        setShippingStatus("EN_CAMINO");
-        setFeedback({
-          type: "success",
-          message: `Guía generada exitosamente (${res.trackingNumber}). Pedido en camino e imposición registrada en Correo Argentino.`,
-        });
-        setTimeout(() => setFeedback(null), 5000);
-      } else {
-        setFeedback({
-          type: "error",
-          message: res.error || "No se pudo generar la guía de Correo Argentino.",
-        });
-      }
-    } catch {
-      setFeedback({
-        type: "error",
-        message: "Error de conexión al generar la guía postal.",
-      });
-    } finally {
-      setIsGeneratingLabel(false);
     }
   };
 
@@ -787,13 +740,24 @@ export function WebOrderDetailModal({
                   Controle existencias físicas antes de embalar el paquete
                 </p>
               </div>
-              <button
-                onClick={() => onOpenPackingSlip(order)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors"
-              >
-                <Printer className="w-3.5 h-3.5" />
-                <span>Imprimir Remito</span>
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => window.open(`/api/shipping/labels/${order.id}`, "_blank")}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50/60 hover:bg-indigo-100/70 text-indigo-800 text-xs font-bold transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Imprimir Rótulo</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenPackingSlip(order)}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 hover:bg-slate-50 text-slate-700 text-xs font-bold transition-colors"
+                >
+                  <Printer className="w-3.5 h-3.5" />
+                  <span>Imprimir Remito</span>
+                </button>
+              </div>
             </div>
 
             <div className="overflow-x-auto">
@@ -859,79 +823,6 @@ export function WebOrderDetailModal({
               </table>
             </div>
           </div>
-
-          {/* Operaciones de Correo Argentino y Rótulo Postal (legado hasta Slice 6) */}
-          {isLegacyCorreoOrder && (
-            <div className="bg-gradient-to-br from-indigo-50/70 to-blue-50/40 p-5 rounded-2xl border border-indigo-200/80 shadow-2xs space-y-4">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-100 pb-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center font-black shadow-xs">
-                    <Truck className="w-5 h-5" />
-                  </div>
-                  <div>
-                    <h4 className="text-xs font-black uppercase tracking-wider text-indigo-950">
-                      Despacho e Imposición Correo Argentino
-                    </h4>
-                    <p className="text-[11px] text-indigo-700">
-                      Generación de guía postal e impresión de rótulo para embalaje
-                    </p>
-                  </div>
-                </div>
-
-                <div className="flex items-center gap-2 flex-wrap">
-                  <button
-                    type="button"
-                    disabled={isGeneratingLabel || order.status === "CANCELADA"}
-                    onClick={handleGenerateLabel}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs transition-all disabled:opacity-50"
-                  >
-                    {isGeneratingLabel ? (
-                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    ) : (
-                      <Package className="w-3.5 h-3.5" />
-                    )}
-                    <span>
-                      {order.shippingTrackingCode ? "Regenerar Guía" : "Generar Guía Correo Argentino"}
-                    </span>
-                  </button>
-
-                  <button
-                    type="button"
-                    onClick={() => window.open(`/api/shipping/labels/${order.id}`, "_blank")}
-                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white hover:bg-indigo-50 text-indigo-900 border border-indigo-300 text-xs font-bold shadow-2xs transition-all"
-                  >
-                    <Printer className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>Imprimir Rótulo Postal</span>
-                  </button>
-                </div>
-              </div>
-
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
-                <div className="bg-white/80 p-3 rounded-xl border border-indigo-100/80">
-                  <span className="text-slate-500 block text-[11px]">Modalidad</span>
-                  <span className="font-bold text-slate-900">
-                    {order.shippingMethod === "CORREO_ARGENTINO_SUCURSAL"
-                      ? "Retiro en Sucursal Oficial"
-                      : "Entrega a Domicilio"}
-                  </span>
-                </div>
-
-                <div className="bg-white/80 p-3 rounded-xl border border-indigo-100/80">
-                  <span className="text-slate-500 block text-[11px]">Código Guía / Tracking</span>
-                  <span className="font-mono font-bold text-indigo-700 text-sm">
-                    {order.shippingTrackingCode || "Pendiente de imposición"}
-                  </span>
-                </div>
-
-                <div className="bg-white/80 p-3 rounded-xl border border-indigo-100/80">
-                  <span className="text-slate-500 block text-[11px]">Destino Declarado</span>
-                  <span className="font-medium text-slate-800 truncate block" title={order.shippingBranchName || order.shippingAddress || ""}>
-                    {order.shippingBranchName || `${order.shippingAddress || ""}, ${order.shippingCity || ""} (CP ${order.shippingPostalCode || ""})`}
-                  </span>
-                </div>
-              </div>
-            </div>
-          )}
 
           {/* Status Mutation & Logistics Form */}
           <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs space-y-4">

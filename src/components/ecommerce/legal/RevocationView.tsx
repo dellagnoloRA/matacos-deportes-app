@@ -220,7 +220,7 @@ export function RevocationView() {
                     <strong>Contacto de Coordinación:</strong> Nuestro equipo de atención al cliente se pondrá en contacto dentro de las próximas 24 horas hábiles al correo ingresado o por WhatsApp.
                   </li>
                   <li>
-                    <strong>Envío de la Prenda:</strong> En Formosa Capital coordinamos cadetería o entrega en Saavedra 241; en el interior o resto del país te proporcionamos una etiqueta prepaga de Correo Argentino (sin cargo para vos).
+                    <strong>Envío de la Prenda:</strong> En Formosa Capital coordinamos cadetería o entrega en Saavedra 241; en el interior o resto del país coordinamos el envío de retorno sin cargo mediante empresas de transporte como Correo Argentino u otro expreso disponible.
                   </li>
                   <li>
                     <strong>Inspección y Reembolso:</strong> Una vez recibido el paquete en Saavedra 241 y constatado que la prenda se encuentre sin uso y con sus etiquetas originales, se emitirá el reintegro total del 100% de tu dinero dentro de las 48 hs hábiles.

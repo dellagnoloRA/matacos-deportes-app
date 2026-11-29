@@ -49,19 +49,39 @@ async function runLegalComplianceTests() {
     process.exit(1);
   }
 
+  // Método de envío RETIRO_LOCAL sembrado (RF-19): contrato obligatorio del checkout
+  const pickupMethod = await prisma.shippingMethod.findUnique({
+    where: { systemKey: "RETIRO_LOCAL" },
+  });
+  const seedLocality = await prisma.georefLocality.findUnique({
+    where: { id: "34014020" },
+  });
+  if (!pickupMethod || !seedLocality) {
+    console.error(
+      `❌ Faltan datos de envío RF-19 (RETIRO_LOCAL: ${Boolean(pickupMethod)}, localidad 34014020: ${Boolean(seedLocality)}). Ejecutá \`pnpm georef:sync\` y \`pnpm shipping:seed\` antes de correr esta suite.`
+    );
+    process.exit(1);
+  }
+  const pickupShipping = {
+    shippingMethodId: pickupMethod.id,
+    shippingProvinceId: "34",
+    shippingLocalityId: "34014020",
+    expectedShippingCost: Number(pickupMethod.price),
+  };
+
   try {
     // -------------------------------------------------------------------------
     // TEST 1: Guest Checkout rechaza la orden si falta aceptar Términos y Condiciones
     // -------------------------------------------------------------------------
     console.log("1. Validando rechazo de Guest Checkout sin Términos y Condiciones...");
-    // @ts-expect-error probando rechazo de validación
     const resNoTerms = await createGuestOrder({
       customerName: "Juan Test",
       customerDni: "38111222",
       customerEmail: testEmailGuest,
       customerPhone: "3704112233",
-      shippingMethod: "RETIRO_LOCAL",
+      ...pickupShipping,
       items: [{ variantId: variant.id, quantity: 1, expectedUnitPrice: 1000 }],
+      // @ts-expect-error probando rechazo de validación (literal true requerido)
       acceptedTerms: false,
       acceptedPrivacy: true,
     });
@@ -75,15 +95,15 @@ async function runLegalComplianceTests() {
     // TEST 2: Guest Checkout rechaza la orden si falta aceptar Políticas de Privacidad
     // -------------------------------------------------------------------------
     console.log("2. Validando rechazo de Guest Checkout sin Políticas de Privacidad...");
-    // @ts-expect-error probando rechazo de validación
     const resNoPrivacy = await createGuestOrder({
       customerName: "Juan Test",
       customerDni: "38111222",
       customerEmail: testEmailGuest,
       customerPhone: "3704112233",
-      shippingMethod: "RETIRO_LOCAL",
+      ...pickupShipping,
       items: [{ variantId: variant.id, quantity: 1, expectedUnitPrice: 1000 }],
       acceptedTerms: true,
+      // @ts-expect-error probando rechazo de validación (literal true requerido)
       acceptedPrivacy: false,
     });
 
@@ -101,7 +121,7 @@ async function runLegalComplianceTests() {
       customerDni: "38111222",
       customerEmail: testEmailGuest,
       customerPhone: "3704112233",
-      shippingMethod: "RETIRO_LOCAL",
+      ...pickupShipping,
       items: [{ variantId: variant.id, quantity: 1, expectedUnitPrice: 1000 }],
       acceptedTerms: true,
       acceptedPrivacy: true,
@@ -145,12 +165,12 @@ async function runLegalComplianceTests() {
     // TEST 4: Registro de Cliente rechaza si falta algún checkbox
     // -------------------------------------------------------------------------
     console.log("4. Validando rechazo de Registro de Cliente sin consentimientos...");
-    // @ts-expect-error probando rechazo
     const resRegFail = await registerCustomerAction({
       name: "Cliente Test",
       email: testEmailCustomer,
       password: "password123",
       acceptedTerms: true,
+      // @ts-expect-error probando rechazo (literal true requerido)
       acceptedPrivacy: false,
     });
 

@@ -46,6 +46,36 @@ async function runRf15Tests() {
     process.exit(1);
   }
 
+  // 0.b Métodos de envío sembrados (RF-19): RETIRO_LOCAL y CADETERIA_FORMOSA
+  const SEED_HINT =
+    "Ejecutá `pnpm georef:sync` y `pnpm shipping:seed` antes de correr esta suite.";
+  const [pickupMethod, deliveryMethod, seedLocality] = await Promise.all([
+    prisma.shippingMethod.findUnique({ where: { systemKey: "RETIRO_LOCAL" } }),
+    prisma.shippingMethod.findUnique({ where: { systemKey: "CADETERIA_FORMOSA" } }),
+    prisma.georefLocality.findUnique({ where: { id: "34014020" } }),
+  ]);
+  if (!pickupMethod || !deliveryMethod || !seedLocality) {
+    console.error(
+      `❌ Faltan datos de envío RF-19 (RETIRO_LOCAL: ${Boolean(pickupMethod)}, CADETERIA_FORMOSA: ${Boolean(deliveryMethod)}, localidad 34014020: ${Boolean(seedLocality)}). ${SEED_HINT}`
+    );
+    process.exit(1);
+  }
+  const SHIPPING_PROVINCE_ID = "34";
+  const SHIPPING_LOCALITY_ID = "34014020";
+  const pickupShipping = {
+    shippingMethodId: pickupMethod.id,
+    shippingProvinceId: SHIPPING_PROVINCE_ID,
+    shippingLocalityId: SHIPPING_LOCALITY_ID,
+    expectedShippingCost: Number(pickupMethod.price),
+  };
+
+  // Costo vigente de la cadetería leído de la DB (considera envío gratis por monto)
+  const deliveryCostFor = (subtotal: number): number =>
+    deliveryMethod.freeShippingFromAmount !== null &&
+    subtotal >= Number(deliveryMethod.freeShippingFromAmount)
+      ? 0
+      : Number(deliveryMethod.price);
+
   const initialReserved = sampleVariant.stockReserved;
   const initialAvailable =
     sampleVariant.stockStore + sampleVariant.stockWarehouse - initialReserved;
@@ -74,26 +104,53 @@ async function runRf15Tests() {
       customerDni: "38.456.789",
       customerEmail: "juan.perez@example.com",
       customerPhone: "3704123456",
-      shippingMethod: "RETIRO_LOCAL",
+      ...pickupShipping,
       items: [{ variantId: sampleVariant.id, quantity: 2 }],
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
     assert(
       validPickup.success,
-      "Acepta compra como invitado con RETIRO_LOCAL sin exigir dirección postal"
+      "Acepta compra como invitado con método RETIRO sin exigir dirección postal"
     );
 
-    const invalidDeliveryNoAddress = GuestCheckoutSchema.safeParse({
+    // La exigencia de dirección para DOMICILIO depende del tipo del método en DB,
+    // por lo que se valida en createGuestOrder (RF-19), no en el esquema Zod.
+    const reservedBeforeNoAddress = (
+      await prisma.productVariant.findUniqueOrThrow({
+        where: { id: sampleVariant.id },
+        select: { stockReserved: true },
+      })
+    ).stockReserved;
+    const invalidDeliveryNoAddress = await createGuestOrder({
       customerName: "María Gómez",
       customerDni: "40111222",
       customerEmail: "maria@example.com",
       customerPhone: "3704654321",
-      shippingMethod: "CADETERIA_FORMOSA",
+      shippingMethodId: deliveryMethod.id,
+      shippingProvinceId: SHIPPING_PROVINCE_ID,
+      shippingLocalityId: SHIPPING_LOCALITY_ID,
+      expectedShippingCost: deliveryCostFor(expectedPrice * 1),
       shippingAddress: "",
       items: [{ variantId: sampleVariant.id, quantity: 1 }],
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
+    const reservedAfterNoAddress = (
+      await prisma.productVariant.findUniqueOrThrow({
+        where: { id: sampleVariant.id },
+        select: { stockReserved: true },
+      })
+    ).stockReserved;
+    if (invalidDeliveryNoAddress.success && invalidDeliveryNoAddress.data) {
+      createdSaleIds.push(invalidDeliveryNoAddress.data.saleId);
+    }
     assert(
-      !invalidDeliveryNoAddress.success,
-      "Rechaza envío por CADETERIA_FORMOSA si no se especifica dirección de entrega"
+      !invalidDeliveryNoAddress.success &&
+        invalidDeliveryNoAddress.code === "ADDRESS_REQUIRED" &&
+        reservedAfterNoAddress === reservedBeforeNoAddress,
+      "Rechaza envío por método DOMICILIO (CADETERIA_FORMOSA) si no se especifica dirección de entrega, sin reservar stock",
+      `code=${invalidDeliveryNoAddress.code} error=${invalidDeliveryNoAddress.error}`
     );
 
     const invalidDni = GuestCheckoutSchema.safeParse({
@@ -101,8 +158,10 @@ async function runRf15Tests() {
       customerDni: "ABC-INVALIDO",
       customerEmail: "pedro@example.com",
       customerPhone: "3704999888",
-      shippingMethod: "RETIRO_LOCAL",
+      ...pickupShipping,
       items: [{ variantId: sampleVariant.id, quantity: 1 }],
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
     assert(!invalidDni.success, "Rechaza DNI/CUIT con formato alfanumérico inválido");
 
@@ -111,8 +170,10 @@ async function runRf15Tests() {
       customerDni: "35123456",
       customerEmail: "pedro@example.com",
       customerPhone: "3704999888",
-      shippingMethod: "RETIRO_LOCAL",
+      ...pickupShipping,
       items: [],
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
     assert(!invalidEmptyCart.success, "Rechaza orden con lista de ítems vacía");
 
@@ -176,16 +237,21 @@ async function runRf15Tests() {
     console.log("\n🔹 3. Server Action Transaccional: createGuestOrder(payload)");
 
     const orderQty = 2;
+    const deliveryCost = deliveryCostFor(expectedPrice * orderQty);
     const orderRes = await createGuestOrder({
       customerName: "Carlos Invitado Formosa",
       customerDni: "36789012",
       customerEmail: "carlos.invitado@formosa.com.ar",
       customerPhone: "3704556677",
-      shippingMethod: "CADETERIA_FORMOSA",
+      shippingMethodId: deliveryMethod.id,
+      shippingProvinceId: SHIPPING_PROVINCE_ID,
+      shippingLocalityId: SHIPPING_LOCALITY_ID,
+      expectedShippingCost: deliveryCost,
       shippingAddress: "Av. 25 de Mayo 850",
-      shippingCity: "Formosa",
       shippingPostalCode: "3600",
       items: [{ variantId: sampleVariant.id, quantity: orderQty }],
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
 
     assert(orderRes.success && Boolean(orderRes.data), "createGuestOrder() ejecutado exitosamente");
@@ -207,8 +273,8 @@ async function runRf15Tests() {
         "Datos de comprador invitado persistidos sin requerir cuenta registrada"
       );
       assert(
-        order.totals.total === expectedPrice * orderQty + 2500,
-        `Total calculado incluye subtotal (${formatCurrency(expectedPrice * orderQty)}) + cadetería ($ 2.500,00) = ${order.totals.totalFormatted}`
+        order.totals.total === expectedPrice * orderQty + deliveryCost,
+        `Total calculado incluye subtotal (${formatCurrency(expectedPrice * orderQty)}) + cadetería (${formatCurrency(deliveryCost)}) = ${order.totals.totalFormatted}`
       );
       assert(
         order.whatsappContingencyUrl.includes("wa.me") &&
@@ -250,8 +316,10 @@ async function runRf15Tests() {
       customerDni: "39000111",
       customerEmail: "sobreventa@test.com",
       customerPhone: "3704112233",
-      shippingMethod: "RETIRO_LOCAL",
+      ...pickupShipping,
       items: [{ variantId: sampleVariant.id, quantity: remainingAvailable + 1 }],
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
 
     assert(
@@ -312,6 +380,20 @@ async function runRf15Tests() {
         });
         if (s && s.status === "PENDIENTE_PAGO") {
           await cancelGuestOrder(saleId, "Limpieza post-test RF-15");
+        } else if (s && s.status === "PENDIENTE_VERIFICACION") {
+          // El checkout crea órdenes en PENDIENTE_VERIFICACION (RF-17): liberar la reserva a mano
+          for (const item of s.items) {
+            const v = await prisma.productVariant.findUnique({
+              where: { id: item.variantId },
+              select: { stockReserved: true },
+            });
+            if (v) {
+              await prisma.productVariant.update({
+                where: { id: item.variantId },
+                data: { stockReserved: Math.max(0, v.stockReserved - item.quantity) },
+              });
+            }
+          }
         }
         await prisma.sale.delete({ where: { id: saleId } });
       } catch {

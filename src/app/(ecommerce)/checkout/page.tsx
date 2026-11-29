@@ -1292,7 +1292,7 @@ export default function CheckoutPage() {
             </div>
 
             {/* ========================================================== */}
-            {/* STEP 2: MÉTODO DE ENTREGA (ASICS & CORREO ARGENTINO STYLE) */}
+            {/* STEP 2: MÉTODO DE ENTREGA (ENVÍOS CONFIGURABLES RF-19) */}
             {/* ========================================================== */}
             <div
               id="step-2"

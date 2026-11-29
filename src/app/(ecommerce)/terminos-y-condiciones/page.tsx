@@ -136,12 +136,11 @@ export default async function TerminosYCondicionesPage() {
                 Modalidades de Entrega y Despacho
               </h2>
               <p>
-                Matacos Deportes ofrece tres modalidades de entrega:
+                Matacos Deportes ofrece modalidades de entrega configuradas según tu localidad de destino:
               </p>
               <ul className="list-disc pl-5 space-y-1">
                 <li><strong>Retiro en Local (Gratis):</strong> En Saavedra 241, Formosa Capital, en horarios comerciales habituales presentando DNI y número de orden.</li>
-                <li><strong>Cadetería en Formosa Capital:</strong> Entrega a domicilio coordinada por WhatsApp para el radio urbano (CP 3600).</li>
-                <li><strong>Correo Argentino:</strong> Para envíos a todo el territorio provincial y nacional con código de guía y seguimiento oficial (*Track & Trace*).</li>
+                <li><strong>Envíos a Domicilio:</strong> Enviamos por cadetería local en Formosa Capital o por empresas de transporte como Correo Argentino al resto de la provincia y del país, según las opciones vigentes al seleccionar tu provincia y localidad en el checkout. Una vez despachado el paquete, el comercio informa manualmente el código de seguimiento cuando corresponda.</li>
               </ul>
             </section>
 

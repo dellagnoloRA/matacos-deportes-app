@@ -129,23 +129,6 @@ export type RelatedProductsInput = z.infer<typeof RelatedProductsSchema>;
  * ============================================================================
  */
 
-export const ShippingMethodEnum = z.enum(
-  [
-    "RETIRO_LOCAL",
-    "CADETERIA_FORMOSA",
-    "CORREO_ARGENTINO",
-    "CORREO_ARGENTINO_DOMICILIO",
-    "CORREO_ARGENTINO_SUCURSAL",
-  ],
-  {
-    errorMap: () => ({
-      message:
-        "Modalidad de entrega inválida. Use RETIRO_LOCAL, CADETERIA_FORMOSA, CORREO_ARGENTINO_DOMICILIO o CORREO_ARGENTINO_SUCURSAL",
-    }),
-  }
-);
-export type ShippingMethod = z.infer<typeof ShippingMethodEnum>;
-
 /**
  * Esquema Zod para cada ítem del carrito web (RF-15)
  */

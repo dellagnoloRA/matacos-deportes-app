@@ -98,9 +98,9 @@ const SUITES = [
     script: "scripts/test-rf24-analytics.ts",
   },
   {
-    name: "Logística, Envíos y Despacho con Correo Argentino",
-    rf: "RF-19 / RF-25",
-    script: "scripts/test-rf19-rf25-shipping-logistics.ts",
+    name: "Retiro Integración Correo, Legados, Rótulo y Anulación RF-25",
+    rf: "RF-19 (Parte 6) / RF-25",
+    script: "scripts/test-rf19-cleanup-and-logistics.ts",
   },
   {
     name: "Catálogo Territorial Oficial (Georef 2.1)",

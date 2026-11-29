@@ -147,7 +147,7 @@ export const Step7Publishing: React.FC<Step7Props> = ({ form, updateForm, onGoTo
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-xs font-bold text-slate-900">
             <Package className="w-4 h-4 text-emerald-600" />
-            <span>Dimensiones y Peso para Paquetería (Andreani / Correo Argentino)</span>
+            <span>Dimensiones y Peso para Paquetería (referencia para transporte, ej. Correo Argentino)</span>
           </div>
           <span className="text-[10px] font-extrabold text-slate-500 bg-slate-100 px-2 py-0.5 rounded-full border border-slate-200">
             Opcional

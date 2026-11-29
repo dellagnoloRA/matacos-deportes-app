@@ -19,11 +19,22 @@ export const WebOrdersFilterSchema = z.object({
     ])
     .default("TODAS"),
   shippingMethod: z
-    .enum(["TODOS", "RETIRO_LOCAL", "CADETERIA_FORMOSA", "CORREO_ARGENTINO"])
+    .enum(["TODOS", "RETIRO", "DOMICILIO"])
     .default("TODOS"),
 });
 
 export type WebOrdersFilterInput = z.infer<typeof WebOrdersFilterSchema>;
+
+export const CancelWebOrderSchema = z.object({
+  orderId: z.string().uuid("ID de orden inválido"),
+  reason: z
+    .string()
+    .trim()
+    .min(3, "Debe especificar un motivo de cancelación de al menos 3 caracteres")
+    .max(300, "El motivo no puede exceder los 300 caracteres"),
+});
+
+export type CancelWebOrderInput = z.infer<typeof CancelWebOrderSchema>;
 
 export const UpdateWebOrderShippingSchema = z.object({
   orderId: z.string().trim().min(1, "El ID de la orden es requerido"),

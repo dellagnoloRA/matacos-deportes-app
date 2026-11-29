@@ -20,6 +20,7 @@ import {
   updateWebOrderShippingStatusAction,
   updateCustomerProfileAction,
 } from "../src/server/actions/ecommerce/customerActions";
+import { buildTrackingUrl } from "../src/schemas/shippingConfig";
 import { createGuestOrder } from "../src/server/actions/ecommerce/checkoutActions";
 
 async function runRf29Tests() {
@@ -47,6 +48,52 @@ async function runRf29Tests() {
 
   const createdCustomerIds: string[] = [];
   const createdSaleIds: string[] = [];
+
+  // Datos de envío RF-19 sembrados (contrato obligatorio del checkout)
+  const [pickupMethod, deliveryMethod, seedLocality] = await Promise.all([
+    prisma.shippingMethod.findUnique({ where: { systemKey: "RETIRO_LOCAL" } }),
+    prisma.shippingMethod.findUnique({ where: { systemKey: "CADETERIA_FORMOSA" } }),
+    prisma.georefLocality.findUnique({ where: { id: "34014020" } }),
+  ]);
+  if (!pickupMethod || !deliveryMethod || !seedLocality) {
+    console.error(
+      `❌ Faltan datos de envío RF-19 (RETIRO_LOCAL: ${Boolean(pickupMethod)}, CADETERIA_FORMOSA: ${Boolean(deliveryMethod)}, localidad 34014020: ${Boolean(seedLocality)}). Ejecutá \`pnpm georef:sync\` y \`pnpm shipping:seed\` antes de correr esta suite.`
+    );
+    process.exit(1);
+  }
+  const pickupShipping = {
+    shippingMethodId: pickupMethod.id,
+    shippingProvinceId: "34",
+    shippingLocalityId: "34014020",
+    expectedShippingCost: Number(pickupMethod.price),
+  };
+  // Costo vigente de la cadetería leído de la DB (considera envío gratis por monto)
+  const deliveryCostFor = (subtotal: number): number =>
+    deliveryMethod.freeShippingFromAmount !== null &&
+    subtotal >= Number(deliveryMethod.freeShippingFromAmount)
+      ? 0
+      : Number(deliveryMethod.price);
+
+  // Libera la reserva de stock de órdenes que aún la retienen (el checkout crea
+  // órdenes en PENDIENTE_VERIFICACION, que cancelGuestOrder no libera).
+  const releaseHeldReservations = async (saleIds: string[]): Promise<void> => {
+    if (saleIds.length === 0) return;
+    const held = await prisma.sale.findMany({
+      where: {
+        id: { in: saleIds },
+        status: { in: ["PENDIENTE_PAGO", "PENDIENTE_VERIFICACION"] },
+      },
+      include: { items: true },
+    });
+    for (const sale of held) {
+      for (const item of sale.items) {
+        await prisma.productVariant.updateMany({
+          where: { id: item.variantId, stockReserved: { gte: item.quantity } },
+          data: { stockReserved: { decrement: item.quantity } },
+        });
+      }
+    }
+  };
 
   // Buscar al menos 2 productos activos y 1 variante con stock >= 4 para pruebas reales
   const activeProducts = await prisma.product.findMany({
@@ -289,11 +336,17 @@ async function runRf29Tests() {
       customerDni: "41222333",
       customerEmail: testEmailGuest,
       customerPhone: "3704889900",
-      shippingMethod: "CORREO_ARGENTINO",
+      shippingMethodId: deliveryMethod.id,
+      shippingProvinceId: "34",
+      shippingLocalityId: "34014020",
+      expectedShippingCost: deliveryCostFor(
+        Number(sampleVariant.price ?? sampleVariant.product.price)
+      ),
       shippingAddress: "San Martín 920",
-      shippingCity: "Formosa",
       shippingPostalCode: "3600",
       items: [{ variantId: sampleVariant.id, quantity: 1 }],
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
 
     assert(
@@ -398,10 +451,10 @@ async function runRf29Tests() {
       dispatchRes.success &&
         dispatchRes.data?.shippingStatus === "EN_CAMINO" &&
         dispatchRes.data?.shippingTrackingCode === "CA987654321AR" &&
-        dispatchRes.data?.correoArgentinoTrackingUrl ===
-          "https://www.correoargentino.com.ar/formularios/ondt" &&
+        dispatchRes.data?.shippingTrackingUrl ===
+          buildTrackingUrl("CA987654321AR", deliveryMethod.trackingUrlTemplate) &&
         dispatchRes.emailDispatched === true,
-      "Actualiza estado a EN_CAMINO con código de guía, genera enlace a Correo Argentino y dispara notificación por email"
+      "Actualiza estado a EN_CAMINO con código de guía, arma el enlace según la plantilla del método (null si no tiene) y dispara notificación por email"
     );
 
     const customerOrdersRes = await getCustomerOrdersAction();
@@ -453,8 +506,10 @@ async function runRf29Tests() {
       customerDni: "41222333",
       customerEmail: testEmailGuest,
       customerPhone: "3704889900",
-      shippingMethod: "RETIRO_LOCAL",
+      ...pickupShipping,
       items: [{ variantId: sampleVariant.id, quantity: 1 }],
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
 
     const paidSaleId = paidOrderRes.data!.saleId;
@@ -488,6 +543,7 @@ async function runRf29Tests() {
   } finally {
     // Limpieza determinista de datos de prueba
     setTestContextCustomerToken(null);
+    await releaseHeldReservations(createdSaleIds).catch(() => {});
     if (createdSaleIds.length > 0) {
       await prisma.sale.deleteMany({
         where: { id: { in: createdSaleIds } },

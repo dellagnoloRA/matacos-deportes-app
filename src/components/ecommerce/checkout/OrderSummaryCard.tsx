@@ -11,7 +11,6 @@ import {
   Sparkles,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
-import type { ShippingMethod } from "@/schemas/ecommerce";
 
 export interface OrderSummaryItem {
   id: string;
@@ -27,7 +26,7 @@ export interface OrderSummaryItem {
 
 export interface OrderSummaryCardProps {
   items: OrderSummaryItem[];
-  shippingMethod: ShippingMethod;
+  shippingMethod: string;
   shippingCost: number;
   subtotal: number;
   discountAmount?: number;

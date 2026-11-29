@@ -81,7 +81,7 @@ Colección personalizada de artículos guardados por el cliente a nivel de Produ
 Toda transacción comercial generada a través del canal digital (`channel: "WEB"`). Expone un flujo de estados logísticos transparentes para el cliente (*Pendiente de Pago*, *En Preparación en Saavedra 241*, *Listo para Retiro / En Camino*, *Entregado*).
 
 ### Código y Enlace de Rastreo Logístico
-Mecanismo de simplificación operativa para envíos nacionales. El sistema almacena el código de seguimiento de despacho (`shippingTrackingCode`) y proporciona al comprador un botón con enlace directo a la plataforma pública de seguimiento de Correo Argentino (`https://www.correoargentino.com.ar/formularios/ondt`). Para envíos por cadetería dentro de Formosa Capital, el estado indica "En camino con cadetería" con el canal de atención por WhatsApp para coordinar la franja de entrega.
+Mecanismo de seguimiento manual administrado por el comercio. Al despachar un pedido a domicilio, el personal carga el código de seguimiento (`shippingTrackingCode`) y avanza el estado logístico. Si el método configurado en la pestaña **Envíos** define una plantilla `trackingUrlTemplate` con `{codigo}` —por ejemplo, un método **"Correo Argentino a domicilio"** con plantilla `https://www.correoargentino.com.ar/formularios/ondt?codigo={codigo}`—, el sistema arma automáticamente el enlace codificado con `encodeURIComponent` y lo expone al comprador en la vista del pedido, en `/seguimiento`, en Mi Cuenta y en el email de despacho. Si el método no tiene plantilla (ej. cadetería local en Formosa Capital), se muestra solo el código en texto plano y el botón de WhatsApp para coordinar la entrega.
 
 ### Separación Estricta de Canales de Venta
 Las operaciones realizadas de forma presencial en el local físico de Saavedra 241 (`channel: "MOSTRADOR"`) se respaldan exclusivamente mediante el tique térmico impreso entregado en mano al comprador y quedan bajo registro de auditoría interna de la caja. El portal web del cliente está destinado estrictamente a la trazabilidad y registro de sus compras online (`channel: "WEB"`).
@@ -99,7 +99,7 @@ Mecanismo de pasarela por el cual la preferencia de pago se genera con una fecha
 Procedimiento de salvaguarda reactiva ejecutado en el backend si un pago llega a procesarse luego de que la orden haya sido cancelada por vencimiento de reserva y no existan existencias físicas disponibles en tienda ni depósito. La orden permanece en `CANCELADA`, se invoca la API de reembolso automático (`refundPayment`) y se envía un correo explicativo al comprador sin alterar el inventario ni el arqueo físico de caja.
 
 ### Despacho y Gestión Logística de Salón
-Módulo operativo del personal de salón y administración en Saavedra 241 para preparar paquetes de compras web. Permite filtrar órdenes por estado logístico, ingresar el código de guía de Correo Argentino, contactar al comprador por WhatsApp para coordinar la entrega o retiro, y confirmar la entrega final.
+Módulo operativo del personal de salón y administración en Saavedra 241 para preparar paquetes de compras web. Permite filtrar órdenes por estado logístico o modalidad (`RETIRO` / `DOMICILIO`), cargar manualmente el código de seguimiento al despachar, imprimir rótulos de envío (100×150 mm) y remitos de embalaje, contactar al comprador por WhatsApp para coordinar la entrega o retiro, y confirmar la entrega final respetando transiciones válidas por tipo de método.
 
 
 ## 6. Precios Promocionales y Ofertas Temporales (RF-27)
@@ -146,31 +146,24 @@ Acción de despublicación atómica que restablece el precio regular a todos los
 Cálculo en tiempo real expuesto en el carrito (`EcommerceCartDrawer`) y la pantalla de checkout que consolida la diferencia monetaria total entre los precios de lista y los precios promocionados de los renglones, reforzando la transparencia comercial antes del cobro.
 
 
-## 7. Logística, Envíos y Ciclo de Vida de Pedidos Web (RF-19 y RF-25)
+## 7. Logística, Envíos Configurables y Ciclo de Vida de Pedidos Web (RF-19 y RF-25)
 
-### Modalidad de Entrega (Shipping Method)
-Mecanismo seleccionado por el comprador online para recibir sus artículos. Comprende cuatro opciones canónicas:
-1. **Retiro en Local (`RETIRO_LOCAL` / `PICKUP_STORE`):** Retiro presencial en el local físico de Saavedra 241, Formosa Capital. Costo logístico nulo ($0,00). No genera imposición postal.
-2. **Cadetería Local Formosa (`CADETERIA_FORMOSA` / `LOCAL_COURIER`):** Servicio de entrega urbana en moto/cadete dentro del radio de Formosa Capital (código postal 3600). Tarifa plana configurable directamente por la administración del comercio en los ajustes del sistema.
-3. **Correo Argentino a Domicilio (`CORREO_ARGENTINO_DOMICILIO`):** Despacho postal puerta a puerta (`deliveredType: 'D'`) a cualquier punto del territorio nacional a través de la red de Correo Argentino. Requiere dirección completa con calle, altura, piso/depto, código postal y provincia de destino.
-4. **Correo Argentino Retiro en Sucursal (`CORREO_ARGENTINO_SUCURSAL`):** Despacho postal con entrega en sucursal o agencia oficial de Correo Argentino (`deliveredType: 'S'`). Requiere la selección explícita del código y nombre de la agencia de destino.
+### Métodos de Envío Configurables (`ShippingMethod` y `ShippingZoneEntry`)
+Esquema autoadministrable por el comercio desde la pestaña **Envíos** del panel (permiso `ecommerce.envios_configurar`), sin dependencia de APIs de transportistas:
+1. **Tipos de método:** `RETIRO` (retiro presencial en el único punto de retiro: el local físico configurado en `StoreSetting`, con su dirección y horarios dinámicos; no exige dirección ni código postal al comprador) y `DOMICILIO` (envío a domicilio; exige calle/altura, provincia y localidad del catálogo Georef, y código postal validado por formato de 4 dígitos o CPA).
+2. **Zonas por catálogo oficial Georef 2.1 (`GeorefProvince` / `GeorefLocality`):** cada método define `zoneMode` como `TODO_EL_PAIS` o `PROVINCIA_LOCALIDAD` usando exclusivamente IDs oficiales sincronizados localmente (`pnpm georef:sync`, sin llamadas en vivo). Una entrada `"Toda la provincia"` admite exclusiones de localidades específicas (`EXCLUSION_LOCALIDAD`), por ejemplo `"Envío interior de Formosa"` = provincia `Formosa` excepto localidad `Formosa`.
+3. **Reglas de precio y snapshot inmutable:** un precio único por método (calculado siempre en servidor), montos mínimo/máximo de disponibilidad y umbral de envío gratis evaluados contra el subtotal tras descuentos. Al confirmar la orden se persiste un snapshot inmutable en `Sale` (`shippingMethodId`, `shippingMethodName`, `shippingMethodType`, `shippingCost`, `shippingFreeApplied`, `shippingZoneMatched`, provincia y localidad).
+4. **Métodos sembrados y ejemplo de uso con transportista:** se siembran inicialmente **"Retiro en local"** (`RETIRO`, `$ 0,00`, `TODO_EL_PAIS`) y **"Cadetería Formosa Capital"** (`DOMICILIO`, localidad `Formosa` `34014020`). El comercio puede dar de alta libremente métodos para empresas de transporte externas sin integración API; por ejemplo, un método **"Correo Argentino a domicilio"** (`DOMICILIO`, `TODO_EL_PAIS` o por provincia/localidad) con `trackingUrlTemplate = https://www.correoargentino.com.ar/formularios/ondt?codigo={codigo}`: el paquete se despacha manualmente en sucursal y al cargar el código de seguimiento en el pedido el cliente recibe el enlace directo.
+5. **Compatibilidad histórica:** las órdenes web emitidas previamente con `shippingMethod` textual (`CORREO_ARGENTINO_DOMICILIO`, `CORREO_ARGENTINO_SUCURSAL`, etc.) conservan intactos sus datos de método, costo, sucursal y código de guía en modo lectura.
 
-### Paquete Virtual y Cubicaje Heurístico
-Cálculo algorítmico que consolida la totalidad de prendas, calzado o accesorios presentes en el carrito web en un único bulto lógico volumétrico para cotizar ante la API de Correo Argentino. Si un artículo del catálogo carece de ficha técnica de dimensiones o peso, el sistema imputa valores de contingencia por categoría (ej. Calzado deportivo: 950g; Indumentaria textil: 300g; Accesorios menores: 150g; Otros: 500g), evitando que el proceso de compra quede bloqueado.
-
-### Tarifa de Contingencia por Zona (Fallback Logístico)
-Esquema de salvaguarda ante caídas de red, indisponibilidad temporal del web service de Correo Argentino o ausencia de credenciales de API. El sistema aplica una tabla de tarifas planas de contingencia regionalizada por código postal, garantizando que el comprador siempre pueda completar el checkout.
-
-### Guía de Despacho y Rótulo Postal
-Documento físico y digital emitido por la empresa de correo que respalda la encomienda.
-- **Rótulo de Envío (Etiqueta):** Formato impreso con códigos de barras y datos de origen (Matacos Deportes, Saavedra 241, Formosa) y destino que se adhiere a la caja o sobre del paquete.
-- **Código de Seguimiento (`shippingTrackingCode` / TN):** Identificador alfanumérico único generado por el transportista para que el comercio y el comprador rastreen las etapas del traslado en tiempo real.
-- **Imposición Desacoplada:** Principio operativo por el cual la generación de la guía ante Correo Argentino no se dispara de forma automática con el cobro, sino mediante una acción manual del personal de salón una vez que los artículos fueron físicamente controlados, embalados y rotulados en Saavedra 241.
+### Rótulo de Envío y Seguimiento Manual
+- **Rótulo Imprimible (`/api/shipping/labels/[orderId]`):** etiqueta térmica/A4 (100×150 mm) con el nombre real del método, destinatario (localidad/provincia Georef o datos históricos), remitente desde `StoreSetting`, código de seguimiento si ya fue cargado y resumen de prendas del bulto.
+- **Seguimiento Manual (`shippingTrackingCode` + `trackingUrlTemplate`):** al despachar, el personal carga el código manualmente; el enlace al cliente se resuelve dinámicamente usando la plantilla vigente del `ShippingMethod` referenciado por `shippingMethodId` (con `encodeURIComponent`).
 
 ### Ciclo de Vida Dual de Pedido Web (Comercial vs Logístico)
 Arquitectura de estados desacoplados que distingue la fase transaccional del pedido respecto de su proceso de preparación física:
 - **Estado Comercial (`SaleStatus`):** `PENDIENTE_PAGO` (esperando pasarela o transferencia), `PENDIENTE_VERIFICACION` (comprobante de transferencia subido), `COMPLETADA` (pago verificado y acreditado) y `CANCELADA` (orden abortada o expirada).
-- **Estado Logístico (`ShippingStatus`):** `PENDIENTE` (esperando pago), `EN_PREPARACION` (pedido en armado y empaque en salón), `LISTO_RETIRO` (esperando retiro en Saavedra 241), `EN_CAMINO` (entregado a cadete o impuesto con guía en Correo Argentino), `ENTREGADO` (recepción final confirmada) y `CANCELADO`.
+- **Estado Logístico (`ShippingStatus`):** `PENDIENTE` (esperando pago/armado), `EN_PREPARACION` (pedido en armado y empaque en depósito/salón), `LISTO_RETIRO` (exclusivo de métodos `RETIRO`: listo en mostrador), `EN_CAMINO` (exclusivo de métodos `DOMICILIO`: entregado a cadete o despachado por transporte), `ENTREGADO` (recepción final confirmada) y `CANCELADO`. No existen estados intermedios adicionales.
 
 ### Restitución Atómica de Existencias por Anulación
 Procedimiento de compensación de inventario ante la cancelación de un pedido web:

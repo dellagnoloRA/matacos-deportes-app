@@ -232,7 +232,7 @@ async function runTests() {
         status: "rejected",
         external_reference: sale.id,
         transaction_amount: 50000,
-      } as Awaited<ReturnType<typeof originalGet>>;
+      } as unknown as Awaited<ReturnType<typeof originalGet>>;
     };
 
     try {
@@ -435,7 +435,7 @@ async function runTests() {
         let ok = false;
         try {
           Payment.prototype.get = async function () {
-            return { id: `T_${tag}`, status: "rejected", external_reference: sale.id, transaction_amount: 150000 } as Awaited<ReturnType<typeof originalGet>>;
+            return { id: `T_${tag}`, status: "rejected", external_reference: sale.id, transaction_amount: 150000 } as unknown as Awaited<ReturnType<typeof originalGet>>;
           };
           const res = via === "cancel"
             ? await cancelWebOrderAction({ orderId: sale.id, reason: "Test atomicidad", operatorName: "Tester" }, { tx })

@@ -6,7 +6,6 @@ import {
   ValidateCartItemsSchema,
   CartItemInput,
   GuestCheckoutInput,
-  ShippingMethod,
 } from "@/schemas/ecommerce";
 import { WEB_ORDER_RESERVATION_MINUTES } from "@/types/ecommerce";
 import { revalidateEcommerceCatalogCache } from "./catalogActions";
@@ -763,11 +762,7 @@ export async function getWebOrderForCheckoutPayment(
       };
     }
 
-    const shippingMethod: ShippingMethod =
-      sale.shippingMethod === "CADETERIA_FORMOSA" ||
-      sale.shippingMethod === "CORREO_ARGENTINO"
-        ? sale.shippingMethod
-        : "RETIRO_LOCAL";
+    const shippingMethod = sale.shippingMethod || "RETIRO_LOCAL";
 
     const subtotalProducts = Number(sale.subtotalGross);
     const shippingCost = Number(sale.shippingCost ?? 0);

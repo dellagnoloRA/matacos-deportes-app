@@ -89,12 +89,6 @@ const SHIPPING_STATUS_INFO: Record<
   },
 };
 
-const SHIPPING_METHOD_LABELS: Record<string, string> = {
-  RETIRO_LOCAL: "Retiro gratis en local (Saavedra 241)",
-  CADETERIA_FORMOSA: "Cadetería en Formosa Capital",
-  CORREO_ARGENTINO: "Envío por Correo Argentino",
-};
-
 export function CustomerAccountView({
   initialCustomer,
   initialOrders,
@@ -419,8 +413,7 @@ export function CustomerAccountView({
                   order.storePickupInfo
                 );
                 const isPickup = resolveOrderShippingMethodType(order) === "RETIRO";
-                const effectiveTrackingUrl =
-                  order.shippingTrackingUrl || order.correoArgentinoTrackingUrl;
+                const effectiveTrackingUrl = order.shippingTrackingUrl;
                 const isCanceling = cancelingOrderId === order.id;
 
                 return (
@@ -939,7 +932,7 @@ export function CustomerAccountView({
                   <span>¿Cuánto demora el despacho de envíos?</span>
                 </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
-                  Despachamos por Correo Argentino a todo el país y por cadetería express dentro de Formosa Capital en menos de 24 horas hábiles.
+                  Enviamos por cadetería local en Formosa Capital y por empresas de transporte como Correo Argentino al resto del país, según los métodos disponibles para tu localidad.
                 </p>
               </div>
 

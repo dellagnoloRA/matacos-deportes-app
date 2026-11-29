@@ -28,6 +28,7 @@ import {
 } from "@/server/actions/ecommerce/webOrdersActions";
 import { WebOrderDetailModal } from "./WebOrderDetailModal";
 import { WebOrderPackingSlipModal } from "./WebOrderPackingSlipModal";
+import { resolveShippingDisplayLabel } from "@/schemas/shippingConfig";
 
 type ActiveTab =
   | "TODAS"
@@ -141,15 +142,11 @@ export function WebOrdersView() {
     status: WebOrderDTO["shippingStatus"],
     methodName?: string | null
   ) => {
-    const methodLabel =
-      methodName?.trim() ||
-      (method === "RETIRO_LOCAL"
-        ? "Retiro Salón"
-        : method === "CADETERIA_FORMOSA"
-        ? "Cadetería"
-        : method === "CORREO_ARGENTINO_SUCURSAL"
-        ? "Correo Sucursal"
-        : "Correo Domicilio");
+    const methodLabel = resolveShippingDisplayLabel({
+      shippingMethod: method,
+      shippingMethodName: methodName,
+      compact: true,
+    });
 
     let color = "bg-slate-100 text-slate-700 border-slate-200";
     if (status === "EN_PREPARACION") color = "bg-blue-50 text-blue-700 border-blue-200";
@@ -220,7 +217,7 @@ export function WebOrdersView() {
                 </span>
               </h1>
               <p className="text-xs text-slate-500">
-                Supervisión en tiempo real, picking en depósito/local, guías de Correo Argentino y contacto con clientes.
+                Supervisión en tiempo real, picking en depósito/local, seguimiento de envíos y contacto con clientes.
               </p>
             </div>
           </div>
@@ -385,11 +382,8 @@ export function WebOrdersView() {
               className="px-3 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 w-full sm:w-auto"
             >
               <option value="TODOS">Todas las modalidades de envío</option>
-              <option value="RETIRO_LOCAL">Retiro en Salón (Saavedra 241)</option>
-              <option value="CADETERIA_FORMOSA">Cadetería Express (Formosa)</option>
-              <option value="CORREO_ARGENTINO">Correo Argentino (Todas)</option>
-              <option value="CORREO_ARGENTINO_DOMICILIO">Correo Argentino (Domicilio)</option>
-              <option value="CORREO_ARGENTINO_SUCURSAL">Correo Argentino (Sucursal)</option>
+              <option value="RETIRO">Retiro en local</option>
+              <option value="DOMICILIO">Envío a domicilio</option>
             </select>
           </div>
         </div>
@@ -487,13 +481,9 @@ export function WebOrdersView() {
                           )}
                           {order.shippingTrackingCode && (
                             <div className="mt-1">
-                              {order.shippingTrackingUrl || order.correoArgentinoTrackingUrl ? (
+                              {order.shippingTrackingUrl ? (
                                 <a
-                                  href={
-                                    order.shippingTrackingUrl ||
-                                    order.correoArgentinoTrackingUrl ||
-                                    undefined
-                                  }
+                                  href={order.shippingTrackingUrl}
                                   target="_blank"
                                   rel="noopener noreferrer"
                                   className="text-[10px] font-mono font-bold text-indigo-600 hover:underline flex items-center gap-1"

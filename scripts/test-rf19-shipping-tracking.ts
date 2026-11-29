@@ -700,7 +700,6 @@ async function runTests() {
       dispatchNoTpl.success &&
         dispatchNoTpl.data?.shippingTrackingCode === "CADETE-909" &&
         dispatchNoTpl.data?.shippingTrackingUrl === null &&
-        dispatchNoTpl.data?.correoArgentinoTrackingUrl === null &&
         publicNoTpl.success &&
         publicNoTpl.data?.shippingTrackingCode === "CADETE-909" &&
         publicNoTpl.data?.shippingTrackingUrl === null,

@@ -84,7 +84,7 @@ export default function PoliticaDeReembolsoPage() {
                   <strong>Plazo Legal de 10 Días:</strong> El comprador tiene derecho irrenunciable a revocar la compra durante un plazo de <strong>diez (10) días corridos</strong> contados a partir de la fecha en que se entregue el producto.
                 </li>
                 <li>
-                  <strong>Logística Inversa sin Cargo:</strong> Los gastos de devolución corren por cuenta exclusiva de Matacos Deportes. En Formosa Capital se coordina retiro por cadetería o entrega en local; en el resto del país se provee una guía prepaga de Correo Argentino.
+                  <strong>Logística Inversa sin Cargo:</strong> Los gastos de devolución corren por cuenta exclusiva de Matacos Deportes. En Formosa Capital se coordina retiro por cadetería o entrega en local; en el resto del país se coordina el envío de retorno por empresas de transporte como Correo Argentino u otro expreso habilitado.
                 </li>
                 <li>
                   <strong>Inspección y Reembolso del 100%:</strong> Una vez recibido el paquete en Saavedra 241 y constatado el estado de la prenda dentro de las 48 horas hábiles, se reintegra el 100% del dinero abonado mediante el mismo medio de pago original (reversión en Mercado Pago o transferencia bancaria).

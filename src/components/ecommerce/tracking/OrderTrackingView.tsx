@@ -216,8 +216,7 @@ export function OrderTrackingView({
               {/* Estado Logístico */}
               {(() => {
                 const isPickup = resolveOrderShippingMethodType(order) === "RETIRO";
-                const effectiveTrackingUrl =
-                  order.shippingTrackingUrl || order.correoArgentinoTrackingUrl;
+                const effectiveTrackingUrl = order.shippingTrackingUrl;
                 const statusLabel = getShippingStatusLabel(
                   order.shippingStatus,
                   order.storePickupInfo

@@ -35,7 +35,7 @@ const FAQS = [
       },
       {
         q: "¿Hacen envíos a todo el país?",
-        a: "Realizamos envíos a toda la República Argentina a través de servicios postales y expresos certificados (Correo Argentino, encomiendas). Podés calcular el costo y tiempo estimado ingresando tu código postal durante el checkout.",
+        a: "Sí, enviamos por cadetería local en Formosa Capital y por empresas de transporte como Correo Argentino u otros expresos habilitados. Podés consultar los métodos disponibles, el costo y la demora estimada eligiendo tu provincia y localidad en la calculadora del producto o durante el checkout.",
       },
       {
         q: "¿Cuánto demora en llegar mi pedido?",

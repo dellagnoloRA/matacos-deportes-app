@@ -242,22 +242,6 @@ export function OrderDetailView({ order, simulatedSuccess = false }: OrderDetail
     )} a nombre de ${order.customerName}. Quisiera saber si todavía tienen disponibilidad para reservármelo.`
   )}`;
 
-  const getShippingLabel = (method: string) => {
-    switch (method) {
-      case "RETIRO_LOCAL":
-        return "Retiro gratis en Saavedra 241, Formosa";
-      case "CADETERIA_FORMOSA":
-        return "Cadetería en Formosa Capital";
-      case "CORREO_ARGENTINO":
-      case "CORREO_ARGENTINO_DOMICILIO":
-        return "Correo Argentino a Domicilio";
-      case "CORREO_ARGENTINO_SUCURSAL":
-        return "Retiro en Sucursal Correo Argentino";
-      default:
-        return method;
-    }
-  };
-
   const storePickupInfo = order.storePickupInfo ?? DEFAULT_STORE_PICKUP_INFO;
   const isPickupOrder = resolveOrderShippingMethodType(order) === "RETIRO";
   const shippingStatusLabel = order.shippingStatus

@@ -106,9 +106,6 @@ export interface EmailSendResult {
   error?: string;
 }
 
-export const CORREO_ARGENTINO_TRACKING_URL =
-  "https://www.correoargentino.com.ar/formularios/ondt";
-
 /**
  * Construye el asunto y cuerpo HTML del correo de actualización logística (RF-19 S11).
  * - Si hay `shippingTrackingCode` y `shippingTrackingUrl`, muestra código + enlace directo.

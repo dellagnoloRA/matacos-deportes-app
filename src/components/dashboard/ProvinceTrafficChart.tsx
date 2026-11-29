@@ -41,7 +41,7 @@ const DEFAULT_SLICES: LogisticsDistributionSliceDTO[] = [
   },
   {
     id: "nacional",
-    province: "Correo Argentino (País)",
+    province: "Envíos Nacionales / Domicilio",
     count: 1,
     revenue: 145000,
     formattedRevenue: "$ 145.000,00",

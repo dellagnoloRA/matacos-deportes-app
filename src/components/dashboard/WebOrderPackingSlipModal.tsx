@@ -3,6 +3,7 @@
 import React from "react";
 import { X, Printer, Package, MapPin, User, Phone, CheckCircle, Truck } from "lucide-react";
 import { WebOrderDTO } from "@/server/actions/ecommerce/webOrdersActions";
+import { resolveShippingDisplayLabel } from "@/schemas/shippingConfig";
 
 interface WebOrderPackingSlipModalProps {
   isOpen: boolean;
@@ -32,13 +33,10 @@ export function WebOrderPackingSlipModal({
 
   const totalItemsCount = order.items.reduce((acc, item) => acc + item.quantity, 0);
 
-  const shippingLabel =
-    order.shippingMethodName?.trim() ||
-    (order.shippingMethod === "RETIRO_LOCAL"
-      ? "Retiro en Salón (Saavedra 241)"
-      : order.shippingMethod === "CADETERIA_FORMOSA"
-      ? "Cadetería Express (Formosa Capital)"
-      : "Correo Argentino a Domicilio");
+  const shippingLabel = resolveShippingDisplayLabel({
+    shippingMethod: order.shippingMethod,
+    shippingMethodName: order.shippingMethodName,
+  });
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs select-none">
@@ -129,7 +127,7 @@ export function WebOrderPackingSlipModal({
               {order.shippingTrackingCode && (
                 <div className="mt-2 pt-1 border-t border-slate-200">
                   <span className="text-[10px] font-black uppercase tracking-wider text-slate-500">
-                    Guía Correo Argentino
+                    Código de Seguimiento
                   </span>
                   <p className="text-xs font-mono font-bold text-indigo-700">
                     {order.shippingTrackingCode}

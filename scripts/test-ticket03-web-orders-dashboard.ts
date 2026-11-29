@@ -12,7 +12,6 @@ import {
   cancelWebOrderManualAction,
 } from "../src/server/actions/ecommerce/webOrdersActions";
 import { formatStaffToCustomerWhatsAppUrl } from "../src/lib/whatsapp";
-import { CORREO_ARGENTINO_TRACKING_URL } from "../src/lib/emailService";
 
 interface TestStats {
   passed: number;
@@ -218,12 +217,12 @@ async function runTicket03Tests() {
     );
 
     const shippingMethodRes = await getWebOrdersAction({
-      shippingMethod: "CORREO_ARGENTINO",
+      shippingMethod: "DOMICILIO",
       search: runId,
     });
     assert(
       shippingMethodRes.orders.some((o) => o.id === sale3.id),
-      "Filtro por modalidad CORREO_ARGENTINO funciona correctamente"
+      "Filtro por modalidad DOMICILIO incluye el pedido histórico CORREO_ARGENTINO (sin tipo de método)"
     );
 
     // --------------------------------------------------------------------------
@@ -275,9 +274,73 @@ async function runTicket03Tests() {
     // --------------------------------------------------------------------------
     console.log("\n🚚 Fase 7: Actualización de estado logístico y disparo de correo...");
 
-    // Actualizar sale2 de EN_PREPARACION a LISTO_RETIRO
-    const updateToListoRes = await updateWebOrderShippingStatusAction({
+    // RF-19: LISTO_RETIRO solo aplica a pedidos RETIRO; sale2 (CADETERIA_FORMOSA / DOMICILIO) debe rechazarlo sin cambios
+    const sale2Before = await prisma.sale.findUnique({
+      where: { id: sale2.id },
+      select: { shippingStatus: true, notes: true, shippingTrackingCode: true },
+    });
+    const rejectListoDomicilioRes = await updateWebOrderShippingStatusAction({
       orderId: sale2.id,
+      shippingStatus: "LISTO_RETIRO",
+      notifyCustomer: true,
+      notes: "NO-DEBE-GUARDARSE",
+    });
+    const sale2After = await prisma.sale.findUnique({
+      where: { id: sale2.id },
+      select: { shippingStatus: true, notes: true, shippingTrackingCode: true },
+    });
+    assert(
+      rejectListoDomicilioRes.success === false &&
+        sale2After?.shippingStatus === sale2Before?.shippingStatus &&
+        sale2After?.notes === sale2Before?.notes &&
+        sale2After?.shippingTrackingCode === sale2Before?.shippingTrackingCode,
+      "Transición a LISTO_RETIRO en pedido DOMICILIO (CADETERIA_FORMOSA) es rechazada sin modificar estado, notas ni código"
+    );
+
+    // Pedido RETIRO (método sembrado RETIRO_LOCAL) para la transición EN_PREPARACION -> LISTO_RETIRO
+    const pickupMethod = await prisma.shippingMethod.findUnique({
+      where: { systemKey: "RETIRO_LOCAL" },
+    });
+    if (!pickupMethod) {
+      throw new Error(
+        "Falta el método de envío sembrado RETIRO_LOCAL. Ejecutá `pnpm georef:sync` y `pnpm shipping:seed` antes de correr esta suite."
+      );
+    }
+    const salePickup = await prisma.sale.create({
+      data: {
+        invoiceNumber: `WEB-TEST-${runId}-04`,
+        channel: "WEB",
+        status: "COMPLETADA",
+        shippingStatus: "EN_PREPARACION",
+        shippingMethod: "RETIRO_LOCAL",
+        shippingMethodId: pickupMethod.id,
+        shippingMethodName: pickupMethod.name,
+        shippingMethodType: "RETIRO",
+        customerName: `Lucía Retira ${runId}`,
+        customerEmail: testEmail,
+        customerPhone: testPhone,
+        customerDni: "41222333",
+        shippingAddress: "Saavedra 241",
+        shippingCity: "Formosa",
+        total: 25000,
+        items: {
+          create: [
+            {
+              variantId: testVariant.id,
+              quantity: 1,
+              price: 25000,
+              unitPrice: 25000,
+              subtotal: 25000,
+            },
+          ],
+        },
+      },
+    });
+    createdSaleIds.push(salePickup.id);
+
+    // Actualizar el pedido RETIRO de EN_PREPARACION a LISTO_RETIRO
+    const updateToListoRes = await updateWebOrderShippingStatusAction({
+      orderId: salePickup.id,
       shippingStatus: "LISTO_RETIRO",
       notifyCustomer: true,
       notes: "Preparado en caja 1 de mostrador",
@@ -299,8 +362,8 @@ async function runTicket03Tests() {
     assert(updateToEnCaminoRes.success === true, "updateWebOrderShippingStatusAction pasa a EN_CAMINO exitosamente");
     assert(updateToEnCaminoRes.data?.shippingTrackingCode === testTrackingCode, "Código de guía guardado correctamente");
     assert(
-      updateToEnCaminoRes.data?.correoArgentinoTrackingUrl === CORREO_ARGENTINO_TRACKING_URL,
-      "URL de seguimiento oficial de Correo Argentino vinculada"
+      updateToEnCaminoRes.data?.shippingTrackingUrl === null,
+      "Pedido sin plantilla de seguimiento conserva el código y shippingTrackingUrl es null"
     );
 
     // --------------------------------------------------------------------------

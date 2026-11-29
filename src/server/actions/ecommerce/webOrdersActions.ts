@@ -2,24 +2,16 @@
 
 import { prisma } from "@/lib/prisma";
 import { formatCurrency } from "@/lib/utils";
-import {
-  sendOrderShippingUpdateEmail,
-  CORREO_ARGENTINO_TRACKING_URL,
-} from "@/lib/emailService";
+import { sendOrderShippingUpdateEmail } from "@/lib/emailService";
 import { formatStaffToCustomerWhatsAppUrl } from "@/lib/whatsapp";
 import {
   WebOrdersFilterSchema,
   UpdateWebOrderShippingSchema,
+  CancelWebOrderSchema,
   type WebOrdersFilterInput,
   type UpdateWebOrderShippingInput,
-} from "@/schemas/webOrders";
-import {
-  SetOrderTrackingInfoSchema,
-  CancelWebOrderSchema,
-  type SetOrderTrackingInfoInput,
   type CancelWebOrderInput,
-  calculateVirtualPackage,
-} from "@/schemas/shipping";
+} from "@/schemas/webOrders";
 import {
   buildTrackingUrl,
   DEFAULT_STORE_PICKUP_INFO,
@@ -29,7 +21,6 @@ import {
   type StorePickupInfo,
 } from "@/schemas/shippingConfig";
 import { readStorePickupInfo } from "@/server/services/shippingConfigService";
-import { correoArgentinoService } from "@/server/services/correoArgentinoService";
 import { revalidatePath } from "next/cache";
 import { Prisma, SaleStatus, ShippingStatus } from "@prisma/client";
 
@@ -99,7 +90,6 @@ export interface WebOrderDTO {
   items: WebOrderItemDTO[];
   payments: WebOrderPaymentDTO[];
   customerWhatsAppUrl: string | null;
-  correoArgentinoTrackingUrl: string | null;
   transferProofUrl: string | null;
   transferProofUploadedAt: string | null;
 }
@@ -231,13 +221,6 @@ function mapSaleToWebOrderDTO(
     sale.shippingTrackingCode,
     trackingUrlTemplate
   );
-  const isLegacyCorreoOrder =
-    !sale.shippingMethodId &&
-    Boolean(sale.shippingMethod?.startsWith("CORREO_ARGENTINO"));
-  const correoArgentinoTrackingUrl =
-    isLegacyCorreoOrder && sale.shippingTrackingCode
-      ? CORREO_ARGENTINO_TRACKING_URL
-      : null;
 
   return {
     id: sale.id,
@@ -277,7 +260,6 @@ function mapSaleToWebOrderDTO(
     items,
     payments,
     customerWhatsAppUrl,
-    correoArgentinoTrackingUrl,
     transferProofUrl: sale.transferProofUrl ?? null,
     transferProofUploadedAt: sale.transferProofUploadedAt ? sale.transferProofUploadedAt.toISOString() : null,
   };
@@ -305,13 +287,17 @@ export async function getWebOrdersAction(
       channel: "WEB",
     };
 
+    const andConditions: Prisma.SaleWhereInput[] = [];
+
     if (filters.paymentStatus !== "TODAS") {
       if (filters.paymentStatus === "PENDIENTE_VERIFICACION") {
-        where.OR = [
-          { status: "PENDIENTE_VERIFICACION" },
-          { transferProofUrl: { not: null }, status: "PENDIENTE_PAGO" },
-          { notes: { contains: "TRANSFERENCIA", mode: "insensitive" }, status: "PENDIENTE_PAGO" },
-        ];
+        andConditions.push({
+          OR: [
+            { status: "PENDIENTE_VERIFICACION" },
+            { transferProofUrl: { not: null }, status: "PENDIENTE_PAGO" },
+            { notes: { contains: "TRANSFERENCIA", mode: "insensitive" }, status: "PENDIENTE_PAGO" },
+          ],
+        });
       } else if (filters.paymentStatus === "PENDIENTE_PAGO") {
         where.status = "PENDIENTE_PAGO";
         where.NOT = [
@@ -327,27 +313,45 @@ export async function getWebOrdersAction(
       where.shippingStatus = filters.shippingStatus as ShippingStatus;
     }
 
-    if (filters.shippingMethod !== "TODOS") {
-      if (filters.shippingMethod === "CORREO_ARGENTINO") {
-        where.shippingMethod = {
-          in: ["CORREO_ARGENTINO", "CORREO_ARGENTINO_DOMICILIO", "CORREO_ARGENTINO_SUCURSAL"],
-        };
-      } else {
-        where.shippingMethod = filters.shippingMethod;
-      }
+    if (filters.shippingMethod === "RETIRO") {
+      andConditions.push({
+        OR: [
+          { shippingMethodType: "RETIRO" },
+          {
+            shippingMethodType: null,
+            shippingMethod: { in: ["RETIRO_LOCAL", "PICKUP_STORE"] },
+          },
+        ],
+      });
+    } else if (filters.shippingMethod === "DOMICILIO") {
+      andConditions.push({
+        OR: [
+          { shippingMethodType: "DOMICILIO" },
+          {
+            shippingMethodType: null,
+            shippingMethod: { notIn: ["RETIRO_LOCAL", "PICKUP_STORE"] },
+          },
+        ],
+      });
     }
 
     if (filters.search && filters.search.trim().length > 0) {
       const search = filters.search.trim();
-      where.OR = [
-        { invoiceNumber: { contains: search, mode: "insensitive" } },
-        { ticketCode: { contains: search, mode: "insensitive" } },
-        { customerName: { contains: search, mode: "insensitive" } },
-        { customerEmail: { contains: search, mode: "insensitive" } },
-        { customerPhone: { contains: search, mode: "insensitive" } },
-        { customerDni: { contains: search, mode: "insensitive" } },
-        { shippingTrackingCode: { contains: search, mode: "insensitive" } },
-      ];
+      andConditions.push({
+        OR: [
+          { invoiceNumber: { contains: search, mode: "insensitive" } },
+          { ticketCode: { contains: search, mode: "insensitive" } },
+          { customerName: { contains: search, mode: "insensitive" } },
+          { customerEmail: { contains: search, mode: "insensitive" } },
+          { customerPhone: { contains: search, mode: "insensitive" } },
+          { customerDni: { contains: search, mode: "insensitive" } },
+          { shippingTrackingCode: { contains: search, mode: "insensitive" } },
+        ],
+      });
+    }
+
+    if (andConditions.length > 0) {
+      where.AND = andConditions;
     }
 
     // Consulta de conteos globales para las pestañas de métricas
@@ -636,271 +640,6 @@ export async function updateWebOrderShippingStatusAction(
     return {
       success: false,
       error: error instanceof Error ? error.message : "Error al actualizar estado logístico",
-    };
-  }
-}
-
-/**
- * Server Action: generateShippingLabelAction (BE-RF25 Subtarea 4)
- * Ejecuta la imposición postal en Correo Argentino (vía API MiCorreo o Mock),
- * asigna el código de guía oficial (TN...AR), actualiza el estado a EN_CAMINO,
- * prepara el rótulo imprimible y despacha el correo electrónico de seguimiento al cliente.
- */
-export async function generateShippingLabelAction({
-  orderId,
-  operatorName,
-}: {
-  orderId: string;
-  operatorName?: string;
-}): Promise<{
-  success: boolean;
-  trackingNumber?: string;
-  labelPdfUrl?: string;
-  data?: WebOrderDTO;
-  emailDispatched?: boolean;
-  error?: string;
-}> {
-  try {
-    if (!orderId || !orderId.trim()) {
-      return { success: false, error: "ID de orden requerido" };
-    }
-
-    const sale = await prisma.sale.findUnique({
-      where: { id: orderId.trim() },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: {
-                  select: {
-                    id: true,
-                    name: true,
-                    imageUrl: true,
-                    weightGrams: true,
-                    dimensionsCm: true,
-                    brand: { select: { name: true } },
-                    category: { select: { name: true } },
-                  },
-                },
-              },
-            },
-          },
-        },
-        payments: true,
-        customer: true,
-      },
-    });
-
-    if (!sale || sale.channel !== "WEB") {
-      return { success: false, error: "Orden web no encontrada" };
-    }
-
-    if (sale.status === "CANCELADA") {
-      return { success: false, error: "No se puede generar guía para una orden cancelada" };
-    }
-
-    const orderCode =
-      sale.invoiceNumber || sale.ticketCode || `WEB-${sale.id.slice(0, 8).toUpperCase()}`;
-
-    // Calcular paquete virtual para el envío
-    const itemsForVirtualPackage = sale.items.map((i) => ({
-      quantity: i.quantity,
-      weightGrams: i.variant.product.weightGrams,
-      categoryName: i.variant.product.category.name,
-      dimensionsCm: i.variant.product.dimensionsCm as any,
-    }));
-    const virtualPackage = calculateVirtualPackage(itemsForVirtualPackage);
-
-    const isSucursal = sale.shippingMethod === "CORREO_ARGENTINO_SUCURSAL";
-    const deliveredType = isSucursal ? "S" : "D";
-
-    // Imposición postal en MiCorreo (o motor Mock)
-    const importRes = await correoArgentinoService.importShipment({
-      orderId: sale.id,
-      orderCode,
-      deliveredType,
-      agencyCode: (sale as any).shippingBranchCode,
-      recipient: {
-        name: sale.customerName || sale.customer?.name || "Cliente Matacos",
-        email: sale.customerEmail || sale.customer?.email || "ventas@matacosdeportes.com",
-        phone: sale.customerPhone || sale.customer?.phone,
-        address: !isSucursal
-          ? {
-              streetName: sale.shippingAddress || "Domicilio",
-              streetNumber: "S/N",
-              city: sale.shippingCity || "Formosa",
-              provinceCode: "P",
-              postalCode: sale.shippingPostalCode || "3600",
-            }
-          : undefined,
-      },
-      packageDetails: {
-        weightGrams: virtualPackage.weight,
-        declaredValue: Number(sale.total),
-        heightCm: virtualPackage.height,
-        widthCm: virtualPackage.width,
-        lengthCm: virtualPackage.length,
-      },
-    });
-
-    const auditNote = `\n[CORREO ARGENTINO]: Guía oficial generada (${importRes.trackingNumber}) por ${operatorName || "operador Saavedra 241"}`;
-    const newNotes = sale.notes ? `${sale.notes}${auditNote}` : auditNote.trim();
-
-    const updatedSale = await prisma.sale.update({
-      where: { id: sale.id },
-      data: {
-        shippingTrackingCode: importRes.trackingNumber,
-        shippingStatus: "EN_CAMINO",
-        notes: newNotes,
-      },
-      include: WEB_ORDER_INCLUDE,
-    });
-
-    const storePickupInfo = await readStorePickupInfo(prisma);
-    const dto = mapSaleToWebOrderDTO(updatedSale, storePickupInfo);
-
-    let emailDispatched = false;
-    if (updatedSale.customerEmail) {
-      try {
-        const emailRes = await sendOrderShippingUpdateEmail({
-          to: updatedSale.customerEmail,
-          customerName: updatedSale.customerName || "Cliente",
-          orderCode: dto.orderCode,
-          shippingStatus: "EN_CAMINO",
-          shippingMethod: updatedSale.shippingMethod || "CORREO_ARGENTINO",
-          shippingMethodName: updatedSale.shippingMethodName ?? null,
-          shippingMethodType: resolveOrderShippingMethodType(updatedSale),
-          shippingTrackingCode: importRes.trackingNumber,
-          shippingTrackingUrl: dto.shippingTrackingUrl,
-          storePickupInfo,
-        });
-        emailDispatched = emailRes.sent;
-      } catch (err) {
-        console.error("Error al despachar email de guía postal:", err);
-      }
-    }
-
-    try {
-      revalidatePath("/admin");
-      revalidatePath("/admin/pedidos-web");
-      revalidatePath("/dashboard");
-      revalidatePath("/seguimiento");
-    } catch {}
-
-    return {
-      success: true,
-      trackingNumber: importRes.trackingNumber,
-      labelPdfUrl: importRes.labelPdfUrl,
-      data: dto,
-      emailDispatched,
-    };
-  } catch (error) {
-    console.error("Error en generateShippingLabelAction:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Error al generar guía postal",
-    };
-  }
-}
-
-/**
- * Server Action: setOrderTrackingInfoAction (BE-RF25 Subtarea 4)
- * Asocia o modifica el número de seguimiento y transportista para pedidos despachados.
- */
-export async function setOrderTrackingInfoAction(
-  rawInput: SetOrderTrackingInfoInput
-): Promise<{ success: boolean; data?: WebOrderDTO; error?: string }> {
-  try {
-    const parsed = SetOrderTrackingInfoSchema.safeParse(rawInput);
-    if (!parsed.success) {
-      return {
-        success: false,
-        error: parsed.error.errors[0]?.message || "Datos de guía inválidos",
-      };
-    }
-
-    const { orderId, trackingNumber, courierName, notifyCustomer } = parsed.data;
-
-    const existingSale = await prisma.sale.findUnique({
-      where: { id: orderId },
-      select: {
-        id: true,
-        status: true,
-        shippingStatus: true,
-        shippingMethod: true,
-        shippingMethodType: true,
-        notes: true,
-      },
-    });
-
-    if (!existingSale) {
-      return { success: false, error: "Orden no encontrada" };
-    }
-
-    const methodType = resolveOrderShippingMethodType(existingSale);
-    const transition = validateShippingStatusTransition({
-      currentStatus: existingSale.shippingStatus,
-      nextStatus: "EN_CAMINO",
-      methodType,
-      saleStatus: existingSale.status,
-    });
-    if (!transition.valid) {
-      return { success: false, error: transition.error };
-    }
-
-    const auditNote = `\n[TRANSPORTE]: Guía ${trackingNumber} asignada (${courierName})`;
-    const updatedNotes = existingSale.notes ? `${existingSale.notes}${auditNote}` : auditNote.trim();
-
-    const [updatedSale, storePickupInfo] = await Promise.all([
-      prisma.sale.update({
-        where: { id: orderId },
-        data: {
-          shippingTrackingCode: trackingNumber,
-          shippingStatus: "EN_CAMINO",
-          notes: updatedNotes,
-        },
-        include: WEB_ORDER_INCLUDE,
-      }),
-      readStorePickupInfo(prisma),
-    ]);
-
-    const dto = mapSaleToWebOrderDTO(updatedSale, storePickupInfo);
-
-    if (notifyCustomer && updatedSale.customerEmail) {
-      try {
-        await sendOrderShippingUpdateEmail({
-          to: updatedSale.customerEmail,
-          customerName: updatedSale.customerName || "Cliente",
-          orderCode: dto.orderCode,
-          shippingStatus: "EN_CAMINO",
-          shippingMethod: updatedSale.shippingMethod || courierName,
-          shippingMethodName: updatedSale.shippingMethodName ?? null,
-          shippingMethodType: methodType,
-          shippingTrackingCode: trackingNumber,
-          shippingTrackingUrl: dto.shippingTrackingUrl,
-          storePickupInfo,
-        });
-      } catch (err) {
-        console.error("Error al despachar email en setOrderTrackingInfoAction:", err);
-      }
-    }
-
-    try {
-      revalidatePath("/admin");
-      revalidatePath("/dashboard");
-      revalidatePath("/seguimiento");
-    } catch {}
-
-    return {
-      success: true,
-      data: dto,
-    };
-  } catch (error) {
-    console.error("Error en setOrderTrackingInfoAction:", error);
-    return {
-      success: false,
-      error: error instanceof Error ? error.message : "Error al asignar código de seguimiento",
     };
   }
 }

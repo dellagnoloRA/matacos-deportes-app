@@ -7,6 +7,7 @@ import {
   buildTrackingUrl,
   DEFAULT_STORE_PICKUP_INFO,
   resolveOrderShippingMethodType,
+  resolveShippingDisplayLabel,
   type StorePickupInfo,
 } from "@/schemas/shippingConfig";
 import { readStorePickupInfo } from "@/server/services/shippingConfigService";
@@ -31,10 +32,7 @@ import {
   deleteCustomerSessionCookie,
   getCustomerSession,
 } from "@/lib/customerSession";
-import {
-  sendOrderShippingUpdateEmail,
-  CORREO_ARGENTINO_TRACKING_URL,
-} from "@/lib/emailService";
+import { sendOrderShippingUpdateEmail } from "@/lib/emailService";
 import { revalidateEcommerceCatalogCache } from "./catalogActions";
 import { logLegalConsentHelper } from "./legalActions";
 import { formatCurrency } from "@/lib/utils";
@@ -118,7 +116,6 @@ export interface CustomerOrderDetailDTO {
   canSelfCancel: boolean;
   transferProofUrl?: string | null;
   reconciliationNotes?: string | null;
-  correoArgentinoTrackingUrl: string | null;
   whatsappSupportUrl: string;
   createdAt: string;
   createdAtFormatted: string;
@@ -141,13 +138,10 @@ function buildWhatsappOrderSupportUrl(
 ): string {
   const whatsappNumber =
     process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || "5493704287158";
-  const methodText =
-    shippingMethodName?.trim() ||
-    (shippingMethod === "CADETERIA_FORMOSA"
-      ? "envío por cadetería en Formosa Capital"
-      : shippingMethod === "CORREO_ARGENTINO"
-        ? "envío por Correo Argentino"
-        : "retiro en local físico");
+  const methodText = resolveShippingDisplayLabel({
+    shippingMethod,
+    shippingMethodName,
+  });
   const text = encodeURIComponent(
     `¡Hola Matacos Deportes! Consulto por mi pedido web *${orderCode}*${customerName ? ` a nombre de ${customerName}` : ""} (${methodText}).`
   );
@@ -1128,14 +1122,6 @@ function mapSaleToOrderDetailDTO(
     sale.shippingMethodRef?.trackingUrlTemplate
   );
 
-  const isLegacyCorreo =
-    !sale.shippingMethodId &&
-    Boolean(sale.shippingMethod?.startsWith("CORREO_ARGENTINO"));
-  const correoUrl =
-    isLegacyCorreo && sale.shippingTrackingCode
-      ? CORREO_ARGENTINO_TRACKING_URL
-      : null;
-
   return {
     id: sale.id,
     orderCode,
@@ -1165,7 +1151,6 @@ function mapSaleToOrderDetailDTO(
     canSelfCancel: sale.status === "PENDIENTE_PAGO",
     transferProofUrl: sale.transferProofUrl ?? null,
     reconciliationNotes: sale.reconciliationNotes ?? null,
-    correoArgentinoTrackingUrl: correoUrl,
     whatsappSupportUrl: buildWhatsappOrderSupportUrl(
       orderCode,
       sale.customerName,

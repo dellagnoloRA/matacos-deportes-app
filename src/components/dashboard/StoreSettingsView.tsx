@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState, useEffect, useTransition } from "react";
+import Link from "next/link";
 import {
   Store,
   Phone,
@@ -17,6 +18,7 @@ import {
   Loader2,
   Truck,
   Layers,
+  ArrowRight,
 } from "lucide-react";
 import {
   getStoreSettings,
@@ -46,7 +48,6 @@ export function StoreSettingsView({ initialSettings }: StoreSettingsViewProps) {
       "Lunes a Sábado de 08:30 a 12:30 y de 16:30 a 20:30 hs",
     instagramHandle: initialSettings?.instagramHandle || "@matacosdeportes",
     facebookHandle: initialSettings?.facebookHandle || "matacosdeportes",
-    cadeteriaCost: initialSettings?.cadeteriaCost ?? 2500,
   });
 
   useEffect(() => {
@@ -65,7 +66,6 @@ export function StoreSettingsView({ initialSettings }: StoreSettingsViewProps) {
             businessHours: res.data.businessHours,
             instagramHandle: res.data.instagramHandle || "",
             facebookHandle: res.data.facebookHandle || "",
-            cadeteriaCost: res.data.cadeteriaCost ?? 2500,
           });
         }
         setIsLoadingInitial(false);
@@ -110,7 +110,6 @@ export function StoreSettingsView({ initialSettings }: StoreSettingsViewProps) {
           businessHours: res.data.businessHours,
           instagramHandle: res.data.instagramHandle || "",
           facebookHandle: res.data.facebookHandle || "",
-          cadeteriaCost: res.data.cadeteriaCost,
         });
         if (typeof window !== "undefined") {
           window.dispatchEvent(new CustomEvent("store-settings-updated"));
@@ -433,36 +432,24 @@ export function StoreSettingsView({ initialSettings }: StoreSettingsViewProps) {
           </div>
         </div>
 
-        {/* Sección 3: Logística Urbana y Cadetería (RF-19) */}
-        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs space-y-5">
-          <div className="border-b border-slate-100 pb-3">
+        {/* Sección 3: Enlace a Métodos y Tarifas de Envío (RF-19) */}
+        <div className="bg-white rounded-2xl border border-slate-200 p-6 shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="space-y-1">
             <h2 className="text-sm font-bold text-slate-900 flex items-center gap-2">
               <Truck className="w-4 h-4 text-emerald-600" />
-              <span>Logística Urbana y Cadetería (Formosa Capital)</span>
+              <span>Métodos, Zonas y Tarifas de Envío</span>
             </h2>
-            <p className="text-[11px] text-slate-500 mt-0.5">
-              Tarifa plana aplicable a entregas en moto/cadete dentro del radio de Formosa Capital (CP 3600).
+            <p className="text-xs text-slate-500">
+              Los precios de cadetería, envíos por transporte y retiro en local se administran de forma centralizada desde la pestaña Envíos.
             </p>
           </div>
-
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            <div className="space-y-1.5 md:col-span-1">
-              <label className="text-xs font-semibold text-slate-700">Costo Fijo de Cadetería ($ ARS)</label>
-              <input
-                type="number"
-                name="cadeteriaCost"
-                value={settings.cadeteriaCost}
-                onChange={handleChange}
-                min={0}
-                step={100}
-                className="w-full px-3 py-2 text-xs rounded-xl border border-slate-200 focus:outline-none focus:ring-2 focus:ring-[#00D615] focus:border-transparent font-bold"
-                required
-              />
-              <span className="text-[11px] text-slate-400">
-                Monto cobrado al cliente al seleccionar Cadetería local en el checkout.
-              </span>
-            </div>
-          </div>
+          <Link
+            href="/admin?tab=envios"
+            className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold transition-colors shrink-0 self-start sm:self-auto"
+          >
+            <span>Ir a pestaña Envíos</span>
+            <ArrowRight className="w-3.5 h-3.5 text-[#00D615]" />
+          </Link>
         </div>
 
         {/* Botón de Guardar */}

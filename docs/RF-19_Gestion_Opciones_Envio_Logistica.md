@@ -1,6 +1,6 @@
 # [RF-19] Gestión de Opciones de Envío y Tarifas Logísticas
 
-> **Estado:** en rediseño (`DRAFT`, sin preguntas abiertas, lista para revisión final; Q1 a Q9 resueltas). Detalle completo y criterios de aceptación en [`SPEC-RF19-ENVIOS-CONFIGURABLES.md`](./SPEC-RF19-ENVIOS-CONFIGURABLES.md). Reemplaza el enfoque anterior de métodos hardcodeados y la integración con Correo Argentino.
+> **Estado:** `Implementada` (Q1 a Q9 resueltas, slices 1 a 6 completados). Detalle completo y criterios de aceptación en [`SPEC-RF19-ENVIOS-CONFIGURABLES.md`](./SPEC-RF19-ENVIOS-CONFIGURABLES.md). Reemplaza el enfoque anterior de métodos hardcodeados y la integración API con Correo Argentino (el comercio puede seguir usando Correo Argentino como transportista configurando un método propio con `trackingUrlTemplate` manual).
 
 ## 1. Descripción y Objetivo
 Permite que el **administrador de Matacos Deportes** defina por sí mismo las opciones de envío de la tienda online, al estilo de los "Envíos Personalizados" de Tiendanube, sin depender de APIs de transportistas ni de cambios en el código:
@@ -26,19 +26,19 @@ El costo se **calcula siempre en el servidor** y la orden guarda un **snapshot i
 
 ---
 
-## 3. Archivos Involucrados en el Requerimiento (futuros / a modificar)
+## 3. Archivos Involucrados en el Requerimiento (implementados)
 
-- Catálogo territorial (`GeorefProvince`, `GeorefLocality`) y script `pnpm georef:sync` (idempotente, baja lógica).
-- `prisma/schema.prisma` y migración: modelos nuevos, snapshot en `Sale`, seed de "Retiro en local" y "Cadetería Formosa Capital".
-- `src/schemas/shipping.ts` y `src/schemas/ecommerce.ts`: reemplazo del enum cerrado de métodos por `shippingMethodId` y esquemas Zod del ABM.
-- `src/server/actions/ecommerce/shippingActions.ts` y `checkoutActions.ts`: cálculo en servidor y persistencia del snapshot.
-- `src/components/ecommerce/checkout/ShippingMethodSelector.tsx` y `PostalCodeShippingCalculator.tsx`: listado dinámico de métodos disponibles ("Gratis" o precio); la calculadora pide solo provincia + localidad.
-- Dashboard: nueva pestaña **Envíos** (ABM) y campo de código de seguimiento en el detalle de la orden web.
-- `src/lib/emailService.ts` y `src/app/api/shipping/labels/[orderId]/route.ts`: enlace de seguimiento por método y rótulo sin datos de Correo Argentino.
-- A retirar: `src/server/services/correoArgentinoService.ts` y código asociado (último slice).
-- Pruebas: `scripts/test-rf15-guest-checkout.ts` (a actualizar) y nuevos scripts de RF-19.
+- Catálogo territorial (`GeorefProvince`, `GeorefLocality`), `src/server/services/georefSyncService.ts` y script `pnpm georef:sync` (idempotente, baja lógica).
+- `prisma/schema.prisma`, migraciones aditivas y `src/server/services/shippingSeedService.ts` (seed de "Retiro en local" y "Cadetería Formosa Capital").
+- `src/schemas/shippingConfig.ts`, `src/schemas/ecommerce.ts` y `src/schemas/webOrders.ts`: esquemas Zod del ABM, cotización, checkout (`shippingMethodId`), seguimiento manual y transiciones.
+- `src/server/services/shippingConfigService.ts`, `src/server/actions/shippingConfigActions.ts`, `src/server/actions/ecommerce/shippingQuoteActions.ts`, `src/server/services/checkoutOrderService.ts` y `src/server/actions/ecommerce/webOrdersActions.ts`.
+- `src/components/ecommerce/checkout/ShippingMethodSelector.tsx` y `PostalCodeShippingCalculator.tsx`: listado dinámico de métodos disponibles ("Gratis" o precio) y calculadora por provincia + localidad.
+- Dashboard: `src/components/dashboard/ShippingMethodsManagementView.tsx` (pestaña **Envíos**, permiso `ecommerce.envios_configurar`) y seguimiento manual en `WebOrderDetailModal.tsx`.
+- `src/lib/emailService.ts`, `src/server/services/shippingLabelService.ts` y `src/app/api/shipping/labels/[orderId]/route.ts`: enlace de seguimiento por plantilla `{codigo}` y rótulo imprimible adaptado a RF-19 y pedidos históricos.
+- Retirados (slice 6): `correoArgentinoService.ts`, `shippingActions.ts`, `CheckoutView.tsx`, `src/schemas/shipping.ts` y `updateCadeteriaCostAction`.
+- Pruebas: suites `scripts/test-rf19-*.ts` registradas en `scripts/run-all-backend-tests.ts`.
 
-> Entrega en 6 slices (el catálogo territorial es el slice 1) de bajo tamaño (riesgo **alto** por migración de esquema); ver SPEC sección 7.
+> Implementación entregada en 6 slices incrementales (el catálogo territorial es el slice 1); ver SPEC sección 7. El `DROP COLUMN` de `StoreSetting.cadeteriaCost` queda diferido a la próxima entrega tras ejecutar el seed inicial en producción.
 
 ---
 

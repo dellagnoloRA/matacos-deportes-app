@@ -18,7 +18,6 @@ export interface StoreSettingsOutput {
   businessHours: string;
   instagramHandle?: string | null;
   facebookHandle?: string | null;
-  cadeteriaCost: number;
   updatedAt: Date;
 }
 
@@ -35,7 +34,6 @@ const DEFAULT_SETTINGS = {
   businessHours: "Lunes a Sábado de 08:30 a 12:30 y de 16:30 a 20:30 hs",
   instagramHandle: process.env.COMPANY_INSTAGRAM || "@matacosdeportes",
   facebookHandle: process.env.COMPANY_FACEBOOK || "matacosdeportes",
-  cadeteriaCost: 2500,
 };
 
 /**
@@ -61,8 +59,19 @@ export async function getStoreSettings(): Promise<{
     return {
       success: true,
       data: {
-        ...settings,
-        cadeteriaCost: Number(settings.cadeteriaCost ?? 2500),
+        id: settings.id,
+        storeName: settings.storeName,
+        whatsappNumber: settings.whatsappNumber,
+        contactPhone: settings.contactPhone,
+        contactEmail: settings.contactEmail,
+        notificationsEmail: settings.notificationsEmail,
+        storeAddress: settings.storeAddress,
+        storeCity: settings.storeCity,
+        storePostalCode: settings.storePostalCode,
+        businessHours: settings.businessHours,
+        instagramHandle: settings.instagramHandle,
+        facebookHandle: settings.facebookHandle,
+        updatedAt: settings.updatedAt,
       },
     };
   } catch (error) {
@@ -122,8 +131,19 @@ export async function updateStoreSettings(input: StoreSettingInput): Promise<{
     return {
       success: true,
       data: {
-        ...updated,
-        cadeteriaCost: Number(updated.cadeteriaCost ?? 2500),
+        id: updated.id,
+        storeName: updated.storeName,
+        whatsappNumber: updated.whatsappNumber,
+        contactPhone: updated.contactPhone,
+        contactEmail: updated.contactEmail,
+        notificationsEmail: updated.notificationsEmail,
+        storeAddress: updated.storeAddress,
+        storeCity: updated.storeCity,
+        storePostalCode: updated.storePostalCode,
+        businessHours: updated.businessHours,
+        instagramHandle: updated.instagramHandle,
+        facebookHandle: updated.facebookHandle,
+        updatedAt: updated.updatedAt,
       },
     };
   } catch (error) {

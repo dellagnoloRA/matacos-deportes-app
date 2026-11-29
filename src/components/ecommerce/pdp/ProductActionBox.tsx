@@ -209,7 +209,7 @@ export function ProductActionBox({
           <div>
             <p className="font-bold text-slate-900">Opciones de entrega a domicilio</p>
             <p className="text-[11px] text-slate-500">
-              Cadetería en Formosa ($ 2.500) • Correo Argentino a todo el país ($ 7.500)
+              Enviamos por cadetería local o por empresas de transporte como Correo Argentino. Calculá el costo exacto eligiendo tu provincia y localidad.
             </p>
           </div>
         </div>

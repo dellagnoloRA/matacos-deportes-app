@@ -77,7 +77,7 @@ export default function PoliticasDePrivacidadPage() {
                 Matacos Deportes aplica el principio de recolección mínima necesaria:
               </p>
               <ul className="list-disc pl-5 space-y-1">
-                <li><strong>Nombre, Apellido y DNI:</strong> Exigidos por la normativa de facturación de AFIP/ARCA (comprobantes fiscales) y por las empresas logísticas (Correo Argentino y cadetería) para acreditar identidad en el acto de entrega.</li>
+                <li><strong>Nombre, Apellido y DNI:</strong> Exigidos por la normativa de facturación de AFIP/ARCA (comprobantes fiscales) y por las empresas de transporte (por ejemplo Correo Argentino y cadetería local) para acreditar identidad en el acto de entrega.</li>
                 <li><strong>Correo Electrónico:</strong> Necesario para el envío del comprobante de compra digital, confirmaciones de reserva y notificaciones sobre el estado del envío.</li>
                 <li><strong>Teléfono / WhatsApp:</strong> Utilizado exclusivamente para la coordinación de la franja horaria de entrega y contingencias operativas.</li>
                 <li><strong>Domicilio Postal:</strong> Se solicita <em>únicamente</em> si el comprador opta por envío a domicilio (Cadetería o Correo). Si se elige retiro en nuestro local físico de Saavedra 241, el domicilio no se solicita.</li>
@@ -106,7 +106,7 @@ export default function PoliticasDePrivacidadPage() {
                 Confidencialidad y Destino de la Información
               </h2>
               <p>
-                Matacos Deportes <strong>no vende, alquila ni comercializa</strong> bajo ninguna circunstancia los datos de sus clientes. Los datos solo se transmiten a los proveedores estrictamente necesarios para cumplir con el contrato de compra: pasarela de pago homologada (Mercado Pago), Correo Argentino y servidores de infraestructura protegidos con cortafuegos y cifrado TLS 1.3.
+                Matacos Deportes <strong>no vende, alquila ni comercializa</strong> bajo ninguna circunstancia los datos de sus clientes. Los datos solo se transmiten a los proveedores estrictamente necesarios para cumplir con el contrato de compra: pasarela de pago homologada (Mercado Pago), empresas de transporte (por ejemplo Correo Argentino) y servidores de infraestructura protegidos con cortafuegos y cifrado TLS 1.3.
               </p>
             </section>
 

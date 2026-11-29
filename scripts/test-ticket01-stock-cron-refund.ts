@@ -41,6 +41,52 @@ async function runTicket01Tests() {
   console.log(`   Stock Inicial: Salón=${testVariant.stockStore}, Reservado=${testVariant.stockReserved}\n`);
 
   const createdSaleIds: string[] = [];
+
+  // Datos de envío RF-19 sembrados (contrato obligatorio del checkout)
+  const [pickupMethod, deliveryMethod, seedLocality] = await Promise.all([
+    prisma.shippingMethod.findUnique({ where: { systemKey: "RETIRO_LOCAL" } }),
+    prisma.shippingMethod.findUnique({ where: { systemKey: "CADETERIA_FORMOSA" } }),
+    prisma.georefLocality.findUnique({ where: { id: "34014020" } }),
+  ]);
+  if (!pickupMethod || !deliveryMethod || !seedLocality) {
+    console.error(
+      `❌ Faltan datos de envío RF-19 (RETIRO_LOCAL: ${Boolean(pickupMethod)}, CADETERIA_FORMOSA: ${Boolean(deliveryMethod)}, localidad 34014020: ${Boolean(seedLocality)}). Ejecutá \`pnpm georef:sync\` y \`pnpm shipping:seed\` antes de correr esta suite.`
+    );
+    process.exit(1);
+  }
+  const pickupShipping = {
+    shippingMethodId: pickupMethod.id,
+    shippingProvinceId: "34",
+    shippingLocalityId: "34014020",
+    expectedShippingCost: Number(pickupMethod.price),
+  };
+  // Costo vigente de la cadetería leído de la DB (considera envío gratis por monto)
+  const deliveryCostFor = (subtotal: number): number =>
+    deliveryMethod.freeShippingFromAmount !== null &&
+    subtotal >= Number(deliveryMethod.freeShippingFromAmount)
+      ? 0
+      : Number(deliveryMethod.price);
+
+  // Libera la reserva de stock de órdenes que aún la retienen (el checkout crea
+  // órdenes en PENDIENTE_VERIFICACION, que cancelGuestOrder no libera).
+  const releaseHeldReservations = async (saleIds: string[]): Promise<void> => {
+    if (saleIds.length === 0) return;
+    const held = await prisma.sale.findMany({
+      where: {
+        id: { in: saleIds },
+        status: { in: ["PENDIENTE_PAGO", "PENDIENTE_VERIFICACION"] },
+      },
+      include: { items: true },
+    });
+    for (const sale of held) {
+      for (const item of sale.items) {
+        await prisma.productVariant.updateMany({
+          where: { id: item.variantId, stockReserved: { gte: item.quantity } },
+          data: { stockReserved: { decrement: item.quantity } },
+        });
+      }
+    }
+  };
   const originalPaymentGet = Payment.prototype.get;
   const originalRefundTotal = PaymentRefund.prototype.total;
 
@@ -57,8 +103,10 @@ async function runTicket01Tests() {
       customerDni: "45.817.894",
       customerEmail: "ricardo.test@matacosdeportes.com",
       customerPhone: "3704223344",
-      shippingMethod: "RETIRO_LOCAL",
+      ...pickupShipping,
       items: [{ variantId: testVariant.id, quantity: 2 }],
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
 
     assert(orderRes.success && Boolean(orderRes.data), "Orden web creada exitosamente");
@@ -205,8 +253,10 @@ async function runTicket01Tests() {
       customerDni: "30.999.888",
       customerEmail: "cliente.sin.stock@matacosdeportes.com",
       customerPhone: "3704998877",
-      shippingMethod: "RETIRO_LOCAL",
+      ...pickupShipping,
       items: [{ variantId: testVariant.id, quantity: 1 }],
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
 
     const zeroSaleId = zeroStockOrderRes.data!.saleId;
@@ -280,6 +330,7 @@ async function runTicket01Tests() {
 
     // Limpieza de datos de prueba
     console.log("\n🧹 Limpieza de registros de prueba en BD...");
+    await releaseHeldReservations(createdSaleIds).catch(() => {});
     for (const sid of createdSaleIds) {
       await prisma.salePayment.deleteMany({ where: { saleId: sid } }).catch(() => {});
       await prisma.saleItem.deleteMany({ where: { saleId: sid } }).catch(() => {});

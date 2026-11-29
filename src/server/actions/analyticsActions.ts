@@ -1222,7 +1222,7 @@ export async function getManagerialDashboardData(
       },
       nacional: {
         id: "nacional",
-        province: "Correo Argentino (País)",
+        province: "Envíos Nacionales / Domicilio",
         count: 0,
         revenue: 0,
         color: "#f59e0b",
