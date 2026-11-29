@@ -88,6 +88,8 @@ export interface CustomerOrderDetailDTO {
     | "CANCELADA";
   shippingStatus: ShippingStatusType;
   shippingMethod: string;
+  shippingMethodName?: string | null;
+  shippingMethodType?: string | null;
   shippingTrackingCode: string | null;
   shippingAddress: string | null;
   shippingCity: string | null;
@@ -122,16 +124,18 @@ function formatArgentinaDateTime(date: Date): string {
 function buildWhatsappOrderSupportUrl(
   orderCode: string,
   customerName: string | null,
-  shippingMethod: string | null
+  shippingMethod: string | null,
+  shippingMethodName?: string | null
 ): string {
   const whatsappNumber =
     process.env.NEXT_PUBLIC_WHATSAPP_NUMBER || "5493704287158";
   const methodText =
-    shippingMethod === "CADETERIA_FORMOSA"
+    shippingMethodName?.trim() ||
+    (shippingMethod === "CADETERIA_FORMOSA"
       ? "envío por cadetería en Formosa Capital"
       : shippingMethod === "CORREO_ARGENTINO"
         ? "envío por Correo Argentino"
-        : "retiro en local físico";
+        : "retiro en local físico");
   const text = encodeURIComponent(
     `¡Hola Matacos Deportes! Consulto por mi pedido web *${orderCode}*${customerName ? ` a nombre de ${customerName}` : ""} (${methodText}).`
   );
@@ -1028,6 +1032,8 @@ function mapSaleToOrderDetailDTO(sale: {
     | "CANCELADA";
   shippingStatus: ShippingStatusType;
   shippingMethod: string | null;
+  shippingMethodName?: string | null;
+  shippingMethodType?: string | null;
   shippingTrackingCode: string | null;
   shippingAddress: string | null;
   shippingCity: string | null;
@@ -1084,6 +1090,8 @@ function mapSaleToOrderDetailDTO(sale: {
     status: sale.status,
     shippingStatus: effectiveShippingStatus,
     shippingMethod: sale.shippingMethod || "RETIRO_LOCAL",
+    shippingMethodName: sale.shippingMethodName ?? null,
+    shippingMethodType: sale.shippingMethodType ?? null,
     shippingTrackingCode: sale.shippingTrackingCode,
     shippingAddress: sale.shippingAddress,
     shippingCity: sale.shippingCity,
@@ -1104,7 +1112,8 @@ function mapSaleToOrderDetailDTO(sale: {
     whatsappSupportUrl: buildWhatsappOrderSupportUrl(
       orderCode,
       sale.customerName,
-      sale.shippingMethod
+      sale.shippingMethod,
+      sale.shippingMethodName
     ),
     createdAt: sale.createdAt.toISOString(),
     createdAtFormatted: formatArgentinaDateTime(sale.createdAt),
@@ -1467,6 +1476,7 @@ export async function updateWebOrderShippingStatusAction(
         orderCode: dto.orderCode,
         shippingStatus,
         shippingMethod: updatedSale.shippingMethod || "RETIRO_LOCAL",
+        shippingMethodName: updatedSale.shippingMethodName ?? null,
         shippingTrackingCode: updatedSale.shippingTrackingCode,
       });
       emailDispatched = emailRes.sent;

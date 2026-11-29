@@ -1,7 +1,8 @@
 /**
- * Suite de pruebas RF-19 (Parte 4a — Grupo B: Cotización y Validación de Destino)
+ * Suite de pruebas RF-19 (Parte 4a/4b — Cotización y Validación de Destino)
  * Cubre S4, S5, S6, S7, S10, S18, S19 y criterios de aceptación 1, 2, 3, 4, 5, 5b,
- * 6, 7, 11, 15, 17, 19, 20, 21, 24, 25, 28 + paridad exacta de precios promocionales.
+ * 6, 7, 11, 15, 17, 19, 20, 21, 24, 25, 28 + paridad exacta de precios promocionales
+ * + validación S18 ante campos ausentes/no-string + casos de error de cotizaciones públicas.
  *
  * Todas las escrituras en BD corren dentro de transacciones descartadas por rollback.
  */
@@ -21,6 +22,7 @@ import {
   FORMOSA_PROVINCE_ID,
 } from "../src/server/services/shippingSeedService";
 import {
+  QuoteDestinationSchema,
   S18_ERR_LOCALITY_INVALID,
   S18_ERR_LOCALITY_REQUIRED,
   S18_ERR_LOCALITY_WRONG_PROVINCE,
@@ -28,6 +30,8 @@ import {
   S18_ERR_PROVINCE_INVALID,
   S18_ERR_PROVINCE_REQUIRED,
   normalizeAndValidatePostalCode,
+  type QuoteCartShippingInput,
+  type QuoteProductShippingInput,
 } from "../src/schemas/shippingConfig";
 import {
   listPublicGeorefLocalitiesService,
@@ -74,7 +78,6 @@ async function setupQuoteFixtureInTx(
   provincesCsv: string,
   localitiesCsv: string
 ) {
-  // Sincronizar catálogo fixture aislado
   await tx.georefLocality.updateMany({ data: { active: false } });
   await tx.georefProvince.updateMany({ data: { active: false } });
   await syncGeorefCatalogFromCsv(provincesCsv, localitiesCsv, {
@@ -82,7 +85,6 @@ async function setupQuoteFixtureInTx(
     force: true,
   });
 
-  // Limpiar métodos previos dentro de la tx para controlar exactamente las opciones ofrecidas
   await tx.shippingMethod.updateMany({ data: { active: false } });
 
   const ts = Date.now();
@@ -102,6 +104,7 @@ async function setupQuoteFixtureInTx(
     variantPrice?: number | null;
     discountActive?: boolean;
     discountPercentage?: number | null;
+    active?: boolean;
   }) {
     const product = await tx.product.create({
       data: {
@@ -113,7 +116,7 @@ async function setupQuoteFixtureInTx(
         categoryId: category.id,
         brandId: brand.id,
         disciplineId: discipline.id,
-        active: true,
+        active: params.active ?? true,
         status: "PUBLISHED",
       },
     });
@@ -132,8 +135,6 @@ async function setupQuoteFixtureInTx(
     return { product, variant };
   }
 
-  // Método base de la spec: "Moto Formosa", DOMICILIO, $ 2.500, localidad Formosa (34014020),
-  // minOrderAmount = 10.000, freeShippingFromAmount = 80.000
   const motoFormosa = await tx.shippingMethod.create({
     data: {
       name: "Moto Formosa",
@@ -160,7 +161,6 @@ async function setupQuoteFixtureInTx(
     },
   });
 
-  // "Envío interior de Formosa": Toda la provincia Formosa (34) EXCEPTO localidad Formosa (34014020)
   const interiorFormosa = await tx.shippingMethod.create({
     data: {
       name: "Envío interior de Formosa",
@@ -191,7 +191,6 @@ async function setupQuoteFixtureInTx(
     },
   });
 
-  // "Retiro en local": RETIRO, $ 0, TODO_EL_PAIS, displayOrder 0
   const retiroLocal = await tx.shippingMethod.create({
     data: {
       name: "Retiro en local (test)",
@@ -206,7 +205,6 @@ async function setupQuoteFixtureInTx(
     },
   });
 
-  // Método inactivo que nunca debe aparecer en la cotización
   const metodoInactivo = await tx.shippingMethod.create({
     data: {
       name: "Envío Inactivo",
@@ -231,7 +229,7 @@ async function setupQuoteFixtureInTx(
 
 async function runTests() {
   console.log("================================================================================");
-  console.log("🧪 SUITE RF-19 (PARTE 4a — GRUPO B): COTIZACIÓN Y VALIDACIÓN DE DESTINO");
+  console.log("🧪 SUITE RF-19 (PARTE 4a/4b): COTIZACIÓN Y VALIDACIÓN DE DESTINO");
   console.log("================================================================================\n");
 
   let passed = 0;
@@ -288,7 +286,6 @@ async function runTests() {
   const nowParity = new Date();
   let parityMismatches = 0;
   for (const v of activePromoVariants) {
-    // Fórmula anterior exacta de checkoutActions.ts (L682-694)
     const oldPromo = resolveEffectiveProductPromo(v.product, nowParity);
     const oldListPrice = v.price !== null ? Number(v.price) : Number(v.product.price);
     let oldFinal = oldListPrice;
@@ -318,6 +315,52 @@ async function runTests() {
   );
 
   // --------------------------------------------------------------------------
+  // 0b. QuoteDestinationSchema: campos ausentes y no-string devuelven mensaje S18 exacto
+  // --------------------------------------------------------------------------
+  console.log("\n--- 0b. QuoteDestinationSchema ante campo ausente o no-string (S18) ---");
+  const missingProvParse = QuoteDestinationSchema.safeParse({
+    localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+  });
+  assert(
+    !missingProvParse.success &&
+      missingProvParse.error.issues[0]?.message === S18_ERR_PROVINCE_REQUIRED,
+    "QuoteDestinationSchema: provinceId ausente devuelve S18 exacto (no 'Required')",
+    missingProvParse.success ? "Aceptado" : missingProvParse.error.issues[0]?.message
+  );
+
+  const numProvParse = QuoteDestinationSchema.safeParse({
+    provinceId: 34,
+    localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+  });
+  assert(
+    !numProvParse.success &&
+      numProvParse.error.issues[0]?.message === S18_ERR_PROVINCE_REQUIRED,
+    "QuoteDestinationSchema: provinceId numérico (34) devuelve S18 exacto",
+    numProvParse.success ? "Aceptado" : numProvParse.error.issues[0]?.message
+  );
+
+  const missingLocParse = QuoteDestinationSchema.safeParse({
+    provinceId: FORMOSA_PROVINCE_ID,
+  });
+  assert(
+    !missingLocParse.success &&
+      missingLocParse.error.issues[0]?.message === S18_ERR_LOCALITY_REQUIRED,
+    "QuoteDestinationSchema: localityId ausente devuelve S18 exacto (no 'Required')",
+    missingLocParse.success ? "Aceptado" : missingLocParse.error.issues[0]?.message
+  );
+
+  const numLocParse = QuoteDestinationSchema.safeParse({
+    provinceId: FORMOSA_PROVINCE_ID,
+    localityId: 34014020,
+  });
+  assert(
+    !numLocParse.success &&
+      numLocParse.error.issues[0]?.message === S18_ERR_LOCALITY_REQUIRED,
+    "QuoteDestinationSchema: localityId numérico (34014020) devuelve S18 exacto",
+    numLocParse.success ? "Aceptado" : numLocParse.error.issues[0]?.message
+  );
+
+  // --------------------------------------------------------------------------
   // 1. Validación y normalización de Código Postal (S18 / Regla 4 / Criterio 3)
   // --------------------------------------------------------------------------
   console.log("\n--- 1. Validación y normalización de Código Postal (S18) ---");
@@ -334,7 +377,7 @@ async function runTests() {
   assert(
     !cpInvalid1.valid && cpInvalid1.error === S18_ERR_POSTAL_CODE_INVALID,
     "CP '36A' rechazado con mensaje exacto de S18",
-    `Obtenido: ${cpInvalid1.error}`
+    cpInvalid1.valid ? "Aceptado" : cpInvalid1.error
   );
 
   const cpInvalidEmpty = normalizeAndValidatePostalCode("   ");
@@ -355,7 +398,6 @@ async function runTests() {
   await runInRolledBackTx(async (tx) => {
     const fx = await setupQuoteFixtureInTx(tx, provincesCsv, localitiesCsv);
 
-    // 2.1 Catálogo público (solo activos)
     console.log("\n--- 2. Catálogo público Georef y validación S18 ---");
     const provList = await listPublicGeorefProvincesService({ tx });
     assert(
@@ -375,7 +417,6 @@ async function runTests() {
 
     const item30k = await fx.createItem({ suffix: "30k", price: 30000 });
 
-    // S18: provincia faltante
     const rNoProv = await quoteCartShippingService(
       {
         provinceId: "",
@@ -390,7 +431,34 @@ async function runTests() {
       `Obtenido: ${rNoProv.error}`
     );
 
-    // S18: provincia inexistente
+    // Campo ausente y numérico a través del servicio de cotización
+    const rMissingProvSvc = await quoteCartShippingService(
+      {
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        items: [{ variantId: item30k.variant.id, quantity: 1 }],
+      } as unknown as QuoteCartShippingInput,
+      { tx }
+    );
+    assert(
+      !rMissingProvSvc.success && rMissingProvSvc.error === S18_ERR_PROVINCE_REQUIRED,
+      "S18 servicio: provinceId ausente devuelve mensaje exacto",
+      `Obtenido: ${rMissingProvSvc.error}`
+    );
+
+    const rNumLocSvc = await quoteProductShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: 34014020,
+        productId: item30k.product.id,
+      } as unknown as QuoteProductShippingInput,
+      { tx }
+    );
+    assert(
+      !rNumLocSvc.success && rNumLocSvc.error === S18_ERR_LOCALITY_REQUIRED,
+      "S18 servicio PDP: localityId numérico devuelve mensaje exacto",
+      `Obtenido: ${rNumLocSvc.error}`
+    );
+
     const rBadProv = await quoteCartShippingService(
       {
         provinceId: "99",
@@ -405,7 +473,6 @@ async function runTests() {
       `Obtenido: ${rBadProv.error}`
     );
 
-    // S18: localidad faltante
     const rNoLoc = await quoteCartShippingService(
       {
         provinceId: FORMOSA_PROVINCE_ID,
@@ -420,7 +487,6 @@ async function runTests() {
       `Obtenido: ${rNoLoc.error}`
     );
 
-    // S18: localidad inexistente
     const rBadLoc = await quoteCartShippingService(
       {
         provinceId: FORMOSA_PROVINCE_ID,
@@ -435,7 +501,6 @@ async function runTests() {
       `Obtenido: ${rBadLoc.error}`
     );
 
-    // S18: localidad de otra provincia (Criterio 19: Formosa + Resistencia)
     const rWrongProv = await quoteCartShippingService(
       {
         provinceId: FORMOSA_PROVINCE_ID,
@@ -450,7 +515,6 @@ async function runTests() {
       `Obtenido: ${rWrongProv.error}`
     );
 
-    // S18: provincia inactiva
     await tx.georefProvince.update({
       where: { id: CORDOBA_PROVINCE_ID },
       data: { active: false },
@@ -468,7 +532,163 @@ async function runTests() {
       "S18: provincia inactiva devuelve mensaje exacto"
     );
 
-    // 2.2 Coincidencia de zonas: Formosa capital vs Clorinda + exclusión (Criterios 1, 2, 20, 25, 28)
+    // ------------------------------------------------------------------------
+    // 2b. Casos de error de cotizaciones públicas + consolidación de variantId repetido
+    // ------------------------------------------------------------------------
+    console.log("\n--- 2b. Errores de cotización pública y consolidación de ítems ---");
+    const rEmptyItems = await quoteCartShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        items: [],
+      },
+      { tx }
+    );
+    assert(
+      !rEmptyItems.success && rEmptyItems.code === "VALIDATION_ERROR",
+      "Cotización carrito rechaza ítems vacíos"
+    );
+
+    const rQtyZero = await quoteCartShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        items: [{ variantId: item30k.variant.id, quantity: 0 }],
+      },
+      { tx }
+    );
+    assert(
+      !rQtyZero.success && rQtyZero.code === "VALIDATION_ERROR",
+      "Cotización carrito rechaza cantidad 0"
+    );
+
+    const rQty1000 = await quoteCartShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        items: [{ variantId: item30k.variant.id, quantity: 1000 }],
+      },
+      { tx }
+    );
+    assert(
+      !rQty1000.success && rQty1000.code === "VALIDATION_ERROR",
+      "Cotización carrito rechaza cantidad 1000 (> 999)"
+    );
+
+    const rPdpQtyZero = await quoteProductShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        productId: item30k.product.id,
+        quantity: 0,
+      },
+      { tx }
+    );
+    assert(
+      !rPdpQtyZero.success && rPdpQtyZero.code === "VALIDATION_ERROR",
+      "Cotización PDP rechaza cantidad 0"
+    );
+
+    const rPdpQty1000 = await quoteProductShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        productId: item30k.product.id,
+        quantity: 1000,
+      },
+      { tx }
+    );
+    assert(
+      !rPdpQty1000.success && rPdpQty1000.code === "VALIDATION_ERROR",
+      "Cotización PDP rechaza cantidad 1000 (> 999)"
+    );
+
+    const rUnknownVariant = await quoteCartShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        items: [{ variantId: "00000000-0000-0000-0000-000000000000", quantity: 1 }],
+      },
+      { tx }
+    );
+    assert(
+      !rUnknownVariant.success && rUnknownVariant.code === "CART_EMPTY_OR_INVALID",
+      "Cotización carrito rechaza variantId desconocido"
+    );
+
+    const itemInactive = await fx.createItem({
+      suffix: "inactive",
+      price: 45000,
+      active: false,
+    });
+    const rInactiveCart = await quoteCartShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        items: [{ variantId: itemInactive.variant.id, quantity: 1 }],
+      },
+      { tx }
+    );
+    assert(
+      !rInactiveCart.success && rInactiveCart.code === "CART_EMPTY_OR_INVALID",
+      "Cotización carrito rechaza producto inactivo"
+    );
+
+    const rInactivePdp = await quoteProductShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        productId: itemInactive.product.id,
+      },
+      { tx }
+    );
+    assert(
+      !rInactivePdp.success && rInactivePdp.code === "CART_EMPTY_OR_INVALID",
+      "Cotización PDP rechaza producto inactivo"
+    );
+
+    const itemOther = await fx.createItem({ suffix: "other-prod", price: 40000 });
+    const rMismatchPdp = await quoteProductShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        productId: item30k.product.id,
+        variantId: itemOther.variant.id,
+      },
+      { tx }
+    );
+    assert(
+      !rMismatchPdp.success && rMismatchPdp.code === "CART_EMPTY_OR_INVALID",
+      "Cotización PDP rechaza productId y variantId que no coinciden"
+    );
+
+    // variantId repetido: 2 renglones de $ 40.000 = $ 80.000 -> envío gratis
+    const qDuplicateVariant = await quoteCartShippingService(
+      {
+        provinceId: FORMOSA_PROVINCE_ID,
+        localityId: FORMOSA_CAPITAL_LOCALITY_ID,
+        items: [
+          { variantId: itemOther.variant.id, quantity: 1 },
+          { variantId: itemOther.variant.id, quantity: 1 },
+        ],
+      },
+      { tx }
+    );
+    if (!qDuplicateVariant.success || !qDuplicateVariant.data) {
+      assert(false, "Cotización con variantId repetido responde éxito", qDuplicateVariant.error);
+    } else {
+      const motoDup = qDuplicateVariant.data.methods.find((m) => m.id === fx.motoFormosa.id);
+      assert(
+        qDuplicateVariant.data.subtotalAfterDiscounts === 80000 &&
+          motoDup?.finalPrice === 0 &&
+          motoDup?.freeShippingApplied === true,
+        "Cotización consolida variantId repetido (2 x $ 40.000 = $ 80.000 -> envío gratis)"
+      );
+    }
+
+    // ------------------------------------------------------------------------
+    // 3. Zonas Formosa Capital vs Clorinda y Exclusión de localidad
+    // ------------------------------------------------------------------------
     console.log("\n--- 3. Zonas Formosa Capital vs Clorinda y Exclusión de localidad ---");
     const qFormosa = await quoteCartShippingService(
       {
@@ -478,38 +698,43 @@ async function runTests() {
       },
       { tx }
     );
-    assert(qFormosa.success && Boolean(qFormosa.data), "Cotización para Formosa capital exitosa");
-    const formosaNames = qFormosa.data!.methods.map((m) => m.name);
-    assert(
-      formosaNames.includes("Retiro en local (test)") &&
-        formosaNames.includes("Moto Formosa") &&
-        !formosaNames.includes("Envío interior de Formosa") &&
-        !formosaNames.includes("Envío Inactivo"),
-      "Formosa capital ofrece Retiro + Moto Formosa, excluye Interior de Formosa y métodos inactivos",
-      `Obtenidos: ${formosaNames.join(", ")}`
-    );
-    assert(
-      qFormosa.data!.methods[0]?.id === fx.retiroLocal.id &&
-        qFormosa.data!.methods[1]?.id === fx.motoFormosa.id,
-      "Métodos ordenados por displayOrder ascendente"
-    );
-    const motoOpt = qFormosa.data!.methods.find((m) => m.id === fx.motoFormosa.id)!;
-    assert(
-      motoOpt.finalPrice === 2500 &&
-        motoOpt.freeShippingApplied === false &&
-        motoOpt.requiresAddress === true,
-      "Moto Formosa ($ 30.000): finalPrice = 2500, freeShippingApplied = false, requiresAddress = true"
-    );
-    const retiroOpt = qFormosa.data!.methods.find((m) => m.id === fx.retiroLocal.id)!;
-    assert(
-      retiroOpt.finalPrice === 0 &&
-        retiroOpt.requiresAddress === false &&
-        Boolean(qFormosa.data!.storePickupInfo.storeAddress) &&
-        Boolean(qFormosa.data!.storePickupInfo.businessHours),
-      "Retiro en local: finalPrice = 0, requiresAddress = false y expone StoreSetting (S4)"
-    );
+    if (!qFormosa.success || !qFormosa.data) {
+      assert(false, "Cotización para Formosa capital exitosa", qFormosa.error);
+    } else {
+      assert(true, "Cotización para Formosa capital exitosa");
+      const formosaNames = qFormosa.data.methods.map((m) => m.name);
+      assert(
+        formosaNames.includes("Retiro en local (test)") &&
+          formosaNames.includes("Moto Formosa") &&
+          !formosaNames.includes("Envío interior de Formosa") &&
+          !formosaNames.includes("Envío Inactivo"),
+        "Formosa capital ofrece Retiro + Moto Formosa, excluye Interior de Formosa y métodos inactivos",
+        `Obtenidos: ${formosaNames.join(", ")}`
+      );
+      assert(
+        qFormosa.data.methods[0]?.id === fx.retiroLocal.id &&
+          qFormosa.data.methods[1]?.id === fx.motoFormosa.id,
+        "Métodos ordenados por displayOrder ascendente"
+      );
+      const motoOpt = qFormosa.data.methods.find((m) => m.id === fx.motoFormosa.id);
+      assert(
+        Boolean(motoOpt) &&
+          motoOpt?.finalPrice === 2500 &&
+          motoOpt?.freeShippingApplied === false &&
+          motoOpt?.requiresAddress === true,
+        "Moto Formosa ($ 30.000): finalPrice = 2500, freeShippingApplied = false, requiresAddress = true"
+      );
+      const retiroOpt = qFormosa.data.methods.find((m) => m.id === fx.retiroLocal.id);
+      assert(
+        Boolean(retiroOpt) &&
+          retiroOpt?.finalPrice === 0 &&
+          retiroOpt?.requiresAddress === false &&
+          Boolean(qFormosa.data.storePickupInfo.storeAddress) &&
+          Boolean(qFormosa.data.storePickupInfo.businessHours),
+        "Retiro en local: finalPrice = 0, requiresAddress = false y expone StoreSetting (S4)"
+      );
+    }
 
-    // Clorinda (ID 34049010): ve Interior de Formosa ($ 6.000) + Retiro, NO ve Moto Formosa
     const qClorinda = await quoteCartShippingService(
       {
         provinceId: FORMOSA_PROVINCE_ID,
@@ -518,23 +743,26 @@ async function runTests() {
       },
       { tx }
     );
-    const clorindaNames = qClorinda.data!.methods.map((m) => m.name);
-    assert(
-      clorindaNames.includes("Retiro en local (test)") &&
-        clorindaNames.includes("Envío interior de Formosa") &&
-        !clorindaNames.includes("Moto Formosa"),
-      "Clorinda ofrece Retiro + Envío interior de Formosa ($ 6.000) y NO ofrece Moto Formosa",
-      `Obtenidos: ${clorindaNames.join(", ")}`
-    );
-    const interiorOpt = qClorinda.data!.methods.find(
-      (m) => m.id === fx.interiorFormosa.id
-    )!;
-    assert(
-      interiorOpt.finalPrice === 6000,
-      "Envío interior de Formosa cobra $ 6.000,00 en Clorinda"
-    );
+    if (!qClorinda.success || !qClorinda.data) {
+      assert(false, "Cotización para Clorinda exitosa", qClorinda.error);
+    } else {
+      const clorindaNames = qClorinda.data.methods.map((m) => m.name);
+      assert(
+        clorindaNames.includes("Retiro en local (test)") &&
+          clorindaNames.includes("Envío interior de Formosa") &&
+          !clorindaNames.includes("Moto Formosa"),
+        "Clorinda ofrece Retiro + Envío interior de Formosa ($ 6.000) y NO ofrece Moto Formosa",
+        `Obtenidos: ${clorindaNames.join(", ")}`
+      );
+      const interiorOpt = qClorinda.data.methods.find(
+        (m) => m.id === fx.interiorFormosa.id
+      );
+      assert(
+        interiorOpt?.finalPrice === 6000,
+        "Envío interior de Formosa cobra $ 6.000,00 en Clorinda"
+      );
+    }
 
-    // Otra provincia (Chaco / Resistencia): solo Retiro (TODO_EL_PAIS); si desactivamos Retiro -> 0 métodos (Criterio 15)
     const qChaco = await quoteCartShippingService(
       {
         provinceId: CHACO_PROVINCE_ID,
@@ -543,11 +771,15 @@ async function runTests() {
       },
       { tx }
     );
-    assert(
-      qChaco.data!.methods.length === 1 &&
-        qChaco.data!.methods[0]?.id === fx.retiroLocal.id,
-      "Resistencia (Chaco) no coincide con zonas de Formosa (solo Retiro TODO_EL_PAIS)"
-    );
+    if (!qChaco.success || !qChaco.data) {
+      assert(false, "Cotización para Resistencia (Chaco) exitosa", qChaco.error);
+    } else {
+      assert(
+        qChaco.data.methods.length === 1 &&
+          qChaco.data.methods[0]?.id === fx.retiroLocal.id,
+        "Resistencia (Chaco) no coincide con zonas de Formosa (solo Retiro TODO_EL_PAIS)"
+      );
+    }
 
     await tx.shippingMethod.update({
       where: { id: fx.retiroLocal.id },
@@ -562,7 +794,7 @@ async function runTests() {
       { tx }
     );
     assert(
-      qChacoEmpty.success && qChacoEmpty.data!.methods.length === 0,
+      qChacoEmpty.success && Boolean(qChacoEmpty.data) && qChacoEmpty.data?.methods.length === 0,
       "Criterio 15: destino sin métodos aplicables devuelve lista vacía sin error"
     );
     await tx.shippingMethod.update({
@@ -570,9 +802,10 @@ async function runTests() {
       data: { active: true },
     });
 
-    // 2.3 Envío gratis + descuentos (Criterios 5 y 5b)
+    // ------------------------------------------------------------------------
+    // 4. Envío gratis + descuentos (Criterios 5 y 5b)
+    // ------------------------------------------------------------------------
     console.log("\n--- 4. Envío gratis y subtotal DESPUÉS de descuentos (Criterios 5 y 5b) ---");
-    // $ 85.000 - $ 10.000 = $ 75.000 (Item A $ 50.000 con 20% OFF -> $ 40.000 + Item B $ 35.000 sin desc -> $ 35.000)
     const item50kPromo = await fx.createItem({
       suffix: "50k-promo",
       price: 50000,
@@ -592,19 +825,22 @@ async function runTests() {
       },
       { tx }
     );
-    const moto75k = q75kAfterDisc.data!.methods.find((m) => m.id === fx.motoFormosa.id)!;
-    assert(
-      q75kAfterDisc.data!.subtotalGross === 85000 &&
-        q75kAfterDisc.data!.totalDiscount === 10000 &&
-        q75kAfterDisc.data!.subtotalAfterDiscounts === 75000,
-      "Criterio 5b: servidor calcula $ 85.000 - $ 10.000 = $ 75.000"
-    );
-    assert(
-      moto75k.finalPrice === 2500 && moto75k.freeShippingApplied === false,
-      "Criterio 5b: $ 75.000 tras descuento NO alcanza $ 80.000 -> cobra $ 2.500 y freeShippingApplied = false"
-    );
+    if (!q75kAfterDisc.success || !q75kAfterDisc.data) {
+      assert(false, "Criterio 5b cotización con descuento", q75kAfterDisc.error);
+    } else {
+      const moto75k = q75kAfterDisc.data.methods.find((m) => m.id === fx.motoFormosa.id);
+      assert(
+        q75kAfterDisc.data.subtotalGross === 85000 &&
+          q75kAfterDisc.data.totalDiscount === 10000 &&
+          q75kAfterDisc.data.subtotalAfterDiscounts === 75000,
+        "Criterio 5b: servidor calcula $ 85.000 - $ 10.000 = $ 75.000"
+      );
+      assert(
+        moto75k?.finalPrice === 2500 && moto75k?.freeShippingApplied === false,
+        "Criterio 5b: $ 75.000 tras descuento NO alcanza $ 80.000 -> cobra $ 2.500 y freeShippingApplied = false"
+      );
+    }
 
-    // Sin descuento ($ 85.000) -> gratis!
     await tx.product.update({
       where: { id: item50kPromo.product.id },
       data: { discountActive: false },
@@ -620,15 +856,18 @@ async function runTests() {
       },
       { tx }
     );
-    const moto85k = q85kNoDisc.data!.methods.find((m) => m.id === fx.motoFormosa.id)!;
-    assert(
-      q85kNoDisc.data!.subtotalAfterDiscounts === 85000 &&
-        moto85k.finalPrice === 0 &&
-        moto85k.freeShippingApplied === true,
-      "Criterio 5b: sin descuento ($ 85.000 >= $ 80.000) -> envío gratis ($ 0) y freeShippingApplied = true"
-    );
+    if (!q85kNoDisc.success || !q85kNoDisc.data) {
+      assert(false, "Criterio 5b cotización sin descuento", q85kNoDisc.error);
+    } else {
+      const moto85k = q85kNoDisc.data.methods.find((m) => m.id === fx.motoFormosa.id);
+      assert(
+        q85kNoDisc.data.subtotalAfterDiscounts === 85000 &&
+          moto85k?.finalPrice === 0 &&
+          moto85k?.freeShippingApplied === true,
+        "Criterio 5b: sin descuento ($ 85.000 >= $ 80.000) -> envío gratis ($ 0) y freeShippingApplied = true"
+      );
+    }
 
-    // Bordes exactos envío gratis: $ 79.999,99 vs $ 80.000,00 (Criterio 5)
     const item79999 = await fx.createItem({ suffix: "79999", price: 79999.99 });
     const item80000 = await fx.createItem({ suffix: "80000", price: 80000 });
 
@@ -640,11 +879,15 @@ async function runTests() {
       },
       { tx }
     );
-    const moto79999 = q79999.data!.methods.find((m) => m.id === fx.motoFormosa.id)!;
-    assert(
-      moto79999.finalPrice === 2500 && moto79999.freeShippingApplied === false,
-      "Criterio 5 borde inferior: $ 79.999,99 cobra $ 2.500"
-    );
+    if (!q79999.success || !q79999.data) {
+      assert(false, "Criterio 5 borde inferior $ 79.999,99", q79999.error);
+    } else {
+      const moto79999 = q79999.data.methods.find((m) => m.id === fx.motoFormosa.id);
+      assert(
+        moto79999?.finalPrice === 2500 && moto79999?.freeShippingApplied === false,
+        "Criterio 5 borde inferior: $ 79.999,99 cobra $ 2.500"
+      );
+    }
 
     const q80000 = await quoteCartShippingService(
       {
@@ -654,13 +897,19 @@ async function runTests() {
       },
       { tx }
     );
-    const moto80000 = q80000.data!.methods.find((m) => m.id === fx.motoFormosa.id)!;
-    assert(
-      moto80000.finalPrice === 0 && moto80000.freeShippingApplied === true,
-      "Criterio 5 borde exacto: $ 80.000,00 aplica envío gratis (freeShippingApplied = true)"
-    );
+    if (!q80000.success || !q80000.data) {
+      assert(false, "Criterio 5 borde exacto $ 80.000,00", q80000.error);
+    } else {
+      const moto80000 = q80000.data.methods.find((m) => m.id === fx.motoFormosa.id);
+      assert(
+        moto80000?.finalPrice === 0 && moto80000?.freeShippingApplied === true,
+        "Criterio 5 borde exacto: $ 80.000,00 aplica envío gratis (freeShippingApplied = true)"
+      );
+    }
 
-    // 2.4 Monto mínimo y máximo — bordes exactos (Criterios 4 y 6)
+    // ------------------------------------------------------------------------
+    // 5. Monto mínimo y máximo — bordes exactos (Criterios 4 y 6)
+    // ------------------------------------------------------------------------
     console.log("\n--- 5. Monto mínimo y máximo en bordes exactos (Criterios 4 y 6) ---");
     const item9999 = await fx.createItem({ suffix: "9999", price: 9999 });
     const item10000 = await fx.createItem({ suffix: "10000", price: 10000 });
@@ -676,7 +925,9 @@ async function runTests() {
       { tx }
     );
     assert(
-      !q9999.data!.methods.some((m) => m.id === fx.motoFormosa.id),
+      q9999.success &&
+        Boolean(q9999.data) &&
+        !q9999.data?.methods.some((m) => m.id === fx.motoFormosa.id),
       "Criterio 4: $ 9.999,00 < minOrderAmount ($ 10.000) -> Moto Formosa NO se ofrece"
     );
 
@@ -689,7 +940,8 @@ async function runTests() {
       { tx }
     );
     assert(
-      q10000.data!.methods.some((m) => m.id === fx.motoFormosa.id),
+      q10000.success &&
+        Boolean(q10000.data?.methods.some((m) => m.id === fx.motoFormosa.id)),
       "Criterio 4 borde exacto: $ 10.000,00 == minOrderAmount -> Moto Formosa SÍ se ofrece"
     );
 
@@ -702,7 +954,8 @@ async function runTests() {
       { tx }
     );
     assert(
-      q200000.data!.methods.some((m) => m.id === fx.motoFormosa.id),
+      q200000.success &&
+        Boolean(q200000.data?.methods.some((m) => m.id === fx.motoFormosa.id)),
       "Criterio 6 borde exacto: $ 200.000,00 == maxOrderAmount -> Moto Formosa SÍ se ofrece"
     );
 
@@ -715,17 +968,21 @@ async function runTests() {
       { tx }
     );
     assert(
-      !q200001.data!.methods.some((m) => m.id === fx.motoFormosa.id),
+      q200001.success &&
+        Boolean(q200001.data) &&
+        !q200001.data?.methods.some((m) => m.id === fx.motoFormosa.id),
       "Criterio 6: $ 200.001,00 > maxOrderAmount ($ 200.000) -> Moto Formosa NO se ofrece"
     );
 
-    // 2.5 Cotización en ficha de producto (S10): solo provincia + localidad, calcula precio promo desde BD
+    // ------------------------------------------------------------------------
+    // 6. Calculadora de ficha de producto (S10)
+    // ------------------------------------------------------------------------
     console.log("\n--- 6. Calculadora de ficha de producto (S10) ---");
     const prodPdp = await fx.createItem({
       suffix: "pdp-100k",
       price: 100000,
       discountActive: true,
-      discountPercentage: 25, // efectivo $ 75.000 -> no llega a $ 80.000
+      discountPercentage: 25,
     });
     const qPdp = await quoteProductShippingService(
       {
@@ -736,14 +993,17 @@ async function runTests() {
       },
       { tx }
     );
-    const motoPdp = qPdp.data!.methods.find((m) => m.id === fx.motoFormosa.id)!;
-    assert(
-      qPdp.success &&
-        qPdp.data!.subtotalAfterDiscounts === 75000 &&
-        motoPdp.finalPrice === 2500 &&
-        motoPdp.freeShippingApplied === false,
-      "S10 PDP: calcula precio promocional desde BD ($ 100.000 - 25% = $ 75.000 -> cobra $ 2.500)"
-    );
+    if (!qPdp.success || !qPdp.data) {
+      assert(false, "S10 PDP cotización cantidad 1", qPdp.error);
+    } else {
+      const motoPdp = qPdp.data.methods.find((m) => m.id === fx.motoFormosa.id);
+      assert(
+        qPdp.data.subtotalAfterDiscounts === 75000 &&
+          motoPdp?.finalPrice === 2500 &&
+          motoPdp?.freeShippingApplied === false,
+        "S10 PDP: calcula precio promocional desde BD ($ 100.000 - 25% = $ 75.000 -> cobra $ 2.500)"
+      );
+    }
 
     const qPdpQty2 = await quoteProductShippingService(
       {
@@ -751,18 +1011,21 @@ async function runTests() {
         localityId: FORMOSA_CAPITAL_LOCALITY_ID,
         productId: prodPdp.product.id,
         variantId: prodPdp.variant.id,
-        quantity: 2, // $ 150.000 >= $ 80.000 -> gratis
+        quantity: 2,
       },
       { tx }
     );
-    const motoPdp2 = qPdpQty2.data!.methods.find((m) => m.id === fx.motoFormosa.id)!;
-    assert(
-      qPdpQty2.success &&
-        qPdpQty2.data!.subtotalAfterDiscounts === 150000 &&
-        motoPdp2.finalPrice === 0 &&
-        motoPdp2.freeShippingApplied === true,
-      "S10 PDP (cantidad 2): $ 150.000 >= $ 80.000 -> envío gratis"
-    );
+    if (!qPdpQty2.success || !qPdpQty2.data) {
+      assert(false, "S10 PDP cotización cantidad 2", qPdpQty2.error);
+    } else {
+      const motoPdp2 = qPdpQty2.data.methods.find((m) => m.id === fx.motoFormosa.id);
+      assert(
+        qPdpQty2.data.subtotalAfterDiscounts === 150000 &&
+          motoPdp2?.finalPrice === 0 &&
+          motoPdp2?.freeShippingApplied === true,
+        "S10 PDP (cantidad 2): $ 150.000 >= $ 80.000 -> envío gratis"
+      );
+    }
   });
 
   console.log(`\n📊 RESULTADO GRUPO B (COTIZACIÓN): ${passed} pasadas | ${failed} fallidas`);

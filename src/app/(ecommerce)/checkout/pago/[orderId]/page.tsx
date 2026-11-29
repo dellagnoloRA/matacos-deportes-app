@@ -175,7 +175,8 @@ export default async function CheckoutPagoPage({
       "Comprador",
     customerEmail: sale.customerEmail || sale.customer?.email || "",
     customerPhone: sale.customerPhone || sale.customer?.phone || null,
-    shippingMethod: sale.shippingMethod || "RETIRO_LOCAL",
+    shippingMethod:
+      sale.shippingMethodName?.trim() || sale.shippingMethod || "RETIRO_LOCAL",
     shippingAddress: sale.shippingAddress || null,
     subtotal: Number(sale.subtotalGross || 0),
     shippingCost: Number(sale.shippingCost || 0),

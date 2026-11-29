@@ -22,12 +22,14 @@ async function resolveStoreInfo() {
 
 import { formatCurrency } from "./utils";
 import type { ShippingStatusType } from "@/schemas/customer";
+import { resolveShippingDisplayLabel } from "@/schemas/shippingConfig";
 
 export interface OrderConfirmationEmailPayload {
   to: string;
   customerName: string;
   orderCode: string;
   shippingMethod: string;
+  shippingMethodName?: string | null;
   shippingAddress: string;
   shippingCity: string;
   total: number;
@@ -54,6 +56,7 @@ export interface OrderShippingUpdateEmailPayload {
   orderCode: string;
   shippingStatus: ShippingStatusType;
   shippingMethod: string;
+  shippingMethodName?: string | null;
   shippingTrackingCode?: string | null;
 }
 
@@ -107,7 +110,7 @@ export async function sendOrderConfirmationEmail(
       <p><strong>Detalle del pedido:</strong></p>
       <ul>${itemsHtml}</ul>
       <p><strong>Total:</strong> ${formatCurrency(payload.total)}</p>
-      <p><strong>Entrega:</strong> ${payload.shippingMethod} — ${payload.shippingAddress}, ${payload.shippingCity}</p>
+      <p><strong>Entrega:</strong> ${resolveShippingDisplayLabel({ shippingMethod: payload.shippingMethod, shippingMethodName: payload.shippingMethodName })} — ${payload.shippingAddress}, ${payload.shippingCity}</p>
       <p style="margin-top: 24px;">
         <a href="${trackingPageUrl}" style="background: #00D615; color: #052e16; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold;">
           Consultar Estado del Envío en la Web

@@ -66,6 +66,20 @@ async function runRf16Tests() {
     include: { product: true },
   });
 
+  const [cadeteriaMethod, retiroMethod] = await Promise.all([
+    prisma.shippingMethod.findUnique({ where: { systemKey: "CADETERIA_FORMOSA" } }),
+    prisma.shippingMethod.findUnique({ where: { systemKey: "RETIRO_LOCAL" } }),
+  ]);
+  if (!cadeteriaMethod || !retiroMethod) {
+    console.error("❌ Faltan métodos de envío base (CADETERIA_FORMOSA / RETIRO_LOCAL) en la base local.");
+    process.exit(1);
+  }
+  const cadeteriaExpectedCost =
+    cadeteriaMethod.freeShippingFromAmount !== null &&
+    15000 >= Number(cadeteriaMethod.freeShippingFromAmount)
+      ? 0
+      : Number(cadeteriaMethod.price);
+
   console.log(`📦 Variante aislada para pruebas: ${sampleVariant.product.name} (Talle ${sampleVariant.size} - ${sampleVariant.color})`);
   console.log(`   Stock Salón: ${sampleVariant.stockStore} | Depósito: ${sampleVariant.stockWarehouse} | Reservado: ${sampleVariant.stockReserved}\n`);
 
@@ -82,9 +96,11 @@ async function runRf16Tests() {
       customerDni: "38.123.456",
       customerEmail: "nahir.test@matacosdeportes.com",
       customerPhone: "3704556677",
-      shippingMethod: "CADETERIA_FORMOSA",
+      shippingMethodId: cadeteriaMethod.id,
+      shippingProvinceId: "34",
+      shippingLocalityId: "34014020",
+      expectedShippingCost: cadeteriaExpectedCost,
       shippingAddress: "Av. 25 de Mayo 450",
-      shippingCity: "Formosa",
       shippingPostalCode: "3600",
       items: [{ variantId: sampleVariant.id, quantity: 1 }],
       acceptedTerms: true,
@@ -245,7 +261,10 @@ async function runRf16Tests() {
       customerDni: "39.876.543",
       customerEmail: "lourdes.test@matacosdeportes.com",
       customerPhone: "3704998877",
-      shippingMethod: "RETIRO_LOCAL",
+      shippingMethodId: retiroMethod.id,
+      shippingProvinceId: "34",
+      shippingLocalityId: "34014020",
+      expectedShippingCost: Number(retiroMethod.price),
       items: [{ variantId: sampleVariant.id, quantity: 1 }],
       acceptedTerms: true,
       acceptedPrivacy: true,

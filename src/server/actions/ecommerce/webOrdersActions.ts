@@ -59,6 +59,11 @@ export interface WebOrderDTO {
   status: SaleStatus;
   shippingStatus: ShippingStatus;
   shippingMethod: string;
+  shippingMethodName: string | null;
+  shippingMethodType: string | null;
+  shippingFreeApplied: boolean | null;
+  shippingProvinceName: string | null;
+  shippingLocalityName: string | null;
   shippingTrackingCode: string | null;
   shippingBranchCode: string | null;
   shippingBranchName: string | null;
@@ -206,6 +211,11 @@ function mapSaleToWebOrderDTO(sale: SaleWithRelations): WebOrderDTO {
     status: sale.status,
     shippingStatus: sale.shippingStatus,
     shippingMethod: sale.shippingMethod || "RETIRO_LOCAL",
+    shippingMethodName: sale.shippingMethodName ?? null,
+    shippingMethodType: sale.shippingMethodType ?? null,
+    shippingFreeApplied: sale.shippingFreeApplied ?? null,
+    shippingProvinceName: sale.shippingProvinceName ?? null,
+    shippingLocalityName: sale.shippingLocalityName ?? null,
     shippingTrackingCode: sale.shippingTrackingCode,
     shippingBranchCode: (sale as any).shippingBranchCode ?? null,
     shippingBranchName: (sale as any).shippingBranchName ?? null,
@@ -601,6 +611,7 @@ export async function updateWebOrderShippingStatusAction(
           orderCode: dto.orderCode,
           shippingStatus: shippingStatus as any,
           shippingMethod: updatedSale.shippingMethod || "RETIRO_LOCAL",
+          shippingMethodName: updatedSale.shippingMethodName ?? null,
           shippingTrackingCode: updatedSale.shippingTrackingCode,
         });
         emailDispatched = emailRes.sent;
@@ -905,6 +916,7 @@ export async function setOrderTrackingInfoAction(
           orderCode: dto.orderCode,
           shippingStatus: "EN_CAMINO",
           shippingMethod: updatedSale.shippingMethod || courierName,
+          shippingMethodName: updatedSale.shippingMethodName ?? null,
           shippingTrackingCode: trackingNumber,
         });
       } catch (err) {

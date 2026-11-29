@@ -514,14 +514,17 @@ export function CustomerAccountView({
                       {/* Shipping & Totals Summary */}
                       <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-600">
                         <div className="flex items-start gap-2">
-                          {order.shippingMethod === "RETIRO_LOCAL" ? (
+                          {order.shippingMethodType === "RETIRO" ||
+                          (!order.shippingMethodType &&
+                            order.shippingMethod === "RETIRO_LOCAL") ? (
                             <MapPin className="w-4 h-4 text-[#00A811] shrink-0 mt-0.5" />
                           ) : (
                             <Truck className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
                           )}
                           <div>
                             <p className="font-bold text-slate-800">
-                              {SHIPPING_METHOD_LABELS[order.shippingMethod] ||
+                              {order.shippingMethodName?.trim() ||
+                                SHIPPING_METHOD_LABELS[order.shippingMethod] ||
                                 order.shippingMethod}
                               {" • "}
                               {order.shippingCost === 0

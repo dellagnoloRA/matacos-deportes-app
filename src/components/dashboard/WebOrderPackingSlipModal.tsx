@@ -33,11 +33,12 @@ export function WebOrderPackingSlipModal({
   const totalItemsCount = order.items.reduce((acc, item) => acc + item.quantity, 0);
 
   const shippingLabel =
-    order.shippingMethod === "RETIRO_LOCAL"
+    order.shippingMethodName?.trim() ||
+    (order.shippingMethod === "RETIRO_LOCAL"
       ? "Retiro en Salón (Saavedra 241)"
       : order.shippingMethod === "CADETERIA_FORMOSA"
       ? "Cadetería Express (Formosa Capital)"
-      : "Correo Argentino a Domicilio";
+      : "Correo Argentino a Domicilio");
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/70 backdrop-blur-xs select-none">

@@ -45,6 +45,8 @@ interface OrderDetailViewProps {
     customerPhone: string;
     customerDni: string;
     shippingMethod: string;
+    shippingMethodName?: string | null;
+    shippingMethodType?: string | null;
     shippingCost: number;
     shippingAddress: string | null;
     shippingCity: string | null;
@@ -750,7 +752,9 @@ export function OrderDetailView({ order, simulatedSuccess = false }: OrderDetail
                   <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
                     FORMA DE ENTREGA
                   </span>
-                  <span className="text-slate-800 font-medium">{getShippingLabel(order.shippingMethod)}</span>
+                  <span className="text-slate-800 font-medium">
+                    {order.shippingMethodName?.trim() || getShippingLabel(order.shippingMethod)}
+                  </span>
                 </div>
 
                 <div>

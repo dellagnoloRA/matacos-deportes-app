@@ -4,6 +4,10 @@ import {
   StrictDniSchema,
   STRICT_EMAIL_REGEX,
 } from "./settings";
+import {
+  S18_ERR_LOCALITY_REQUIRED,
+  S18_ERR_PROVINCE_REQUIRED,
+} from "./shippingConfig";
 export { StrictEmailSchema, StrictPhoneSchema, StrictDniSchema, STRICT_EMAIL_REGEX };
 import { z } from "zod";
 
@@ -175,108 +179,63 @@ export const ValidateCartItemsSchema = z
  * Mitigación R-04: Solicita únicamente los datos de contacto y entrega indispensables
  * sin obligar al comprador a crear cuenta ni contraseña.
  */
-export const GuestCheckoutSchema = z
-  .object({
-    customerName: z
-      .string()
-      .trim()
-      .min(3, "El nombre y apellido debe tener al menos 3 caracteres")
-      .max(120, "El nombre no puede superar los 120 caracteres"),
-    customerDni: StrictDniSchema,
-    customerEmail: StrictEmailSchema,
-    customerPhone: StrictPhoneSchema,
-    // Campos RF-19 (envíos configurables por catálogo oficial Georef)
-    shippingMethodId: z
-      .string()
-      .uuid("El método de envío seleccionado no es válido.")
-      .optional(),
-    shippingProvinceId: z.string().trim().max(20).optional().nullable(),
-    shippingLocalityId: z.string().trim().max(30).optional().nullable(),
-    expectedShippingCost: z.coerce
-      .number({ invalid_type_error: "El costo de envío esperado debe ser un número" })
-      .finite("El costo de envío esperado debe ser un número válido")
-      .min(0, "El costo de envío esperado no puede ser negativo")
-      .optional(),
-    // Campos legados (compatibilidad temporal durante Tanda 4a; rechazados en Tanda 4b)
-    shippingMethod: ShippingMethodEnum.optional(),
-    shippingAddress: z.string().trim().max(200).optional().nullable(),
-    shippingCity: z.string().trim().max(80).optional().nullable(),
-    shippingPostalCode: z.string().trim().max(15).optional().nullable(),
-    shippingCost: z
-      .coerce
-      .number({ invalid_type_error: "El costo de envío debe ser un número" })
-      .min(0, "El costo de envío no puede ser negativo")
-      .optional(),
-    shippingBranchCode: z.string().trim().max(30).optional().nullable(),
-    shippingBranchName: z.string().trim().max(120).optional().nullable(),
-    customerId: z.string().min(1, "ID de cliente inválido").optional().nullable(),
-    notes: z.string().trim().max(500).optional().nullable(),
-    items: z
-      .array(CartItemSchema)
-      .min(1, "La orden debe contener al menos un artículo en el carrito"),
-    acceptedTerms: z.literal(true, {
-      errorMap: () => ({
-        message: "Debés aceptar los Términos y Condiciones para realizar el pedido",
-      }),
+export const GuestCheckoutSchema = z.object({
+  customerName: z
+    .string()
+    .trim()
+    .min(3, "El nombre y apellido debe tener al menos 3 caracteres")
+    .max(120, "El nombre no puede superar los 120 caracteres"),
+  customerDni: StrictDniSchema,
+  customerEmail: StrictEmailSchema,
+  customerPhone: StrictPhoneSchema,
+  // Campos RF-19 obligatorios (envíos configurables por catálogo oficial Georef)
+  shippingMethodId: z
+    .string({
+      required_error:
+        "Seleccioná un método de envío válido cotizado para tu destino.",
+      invalid_type_error:
+        "Seleccioná un método de envío válido cotizado para tu destino.",
+    })
+    .uuid("El método de envío seleccionado no es válido."),
+  shippingProvinceId: z
+    .string({
+      required_error: S18_ERR_PROVINCE_REQUIRED,
+      invalid_type_error: S18_ERR_PROVINCE_REQUIRED,
+    })
+    .trim()
+    .min(1, S18_ERR_PROVINCE_REQUIRED)
+    .max(20),
+  shippingLocalityId: z
+    .string({
+      required_error: S18_ERR_LOCALITY_REQUIRED,
+      invalid_type_error: S18_ERR_LOCALITY_REQUIRED,
+    })
+    .trim()
+    .min(1, S18_ERR_LOCALITY_REQUIRED)
+    .max(30),
+  expectedShippingCost: z.coerce
+    .number({ invalid_type_error: "El costo de envío esperado debe ser un número" })
+    .finite("El costo de envío esperado debe ser un número válido")
+    .min(0, "El costo de envío esperado no puede ser negativo")
+    .optional(),
+  shippingAddress: z.string().trim().max(200).optional().nullable(),
+  shippingPostalCode: z.string().trim().max(15).optional().nullable(),
+  customerId: z.string().min(1, "ID de cliente inválido").optional().nullable(),
+  notes: z.string().trim().max(500).optional().nullable(),
+  items: z
+    .array(CartItemSchema)
+    .min(1, "La orden debe contener al menos un artículo en el carrito"),
+  acceptedTerms: z.literal(true, {
+    errorMap: () => ({
+      message: "Debés aceptar los Términos y Condiciones para realizar el pedido",
     }),
-    acceptedPrivacy: z.literal(true, {
-      errorMap: () => ({
-        message: "Debés aceptar las Políticas de Privacidad para realizar el pedido",
-      }),
+  }),
+  acceptedPrivacy: z.literal(true, {
+    errorMap: () => ({
+      message: "Debés aceptar las Políticas de Privacidad para realizar el pedido",
     }),
-  })
-  .refine(
-    (data) => {
-      const isConfigurableFlow =
-        data.shippingMethodId !== undefined ||
-        data.shippingProvinceId !== undefined ||
-        data.shippingLocalityId !== undefined;
-      if (isConfigurableFlow) {
-        return true;
-      }
-
-      const legacyMethod = data.shippingMethod ?? "RETIRO_LOCAL";
-      if (
-        (legacyMethod === "CADETERIA_FORMOSA" ||
-          legacyMethod === "CORREO_ARGENTINO" ||
-          legacyMethod === "CORREO_ARGENTINO_DOMICILIO") &&
-        (!data.shippingAddress || data.shippingAddress.trim().length < 5)
-      ) {
-        return false;
-      }
-      return true;
-    },
-    {
-      message:
-        "La dirección de entrega (calle y número) es obligatoria para envíos a domicilio",
-      path: ["shippingAddress"],
-    }
-  )
-  .refine(
-    (data) => {
-      const isConfigurableFlow =
-        data.shippingMethodId !== undefined ||
-        data.shippingProvinceId !== undefined ||
-        data.shippingLocalityId !== undefined;
-      if (isConfigurableFlow) {
-        return true;
-      }
-
-      const legacyMethod = data.shippingMethod ?? "RETIRO_LOCAL";
-      if (
-        legacyMethod === "CORREO_ARGENTINO_SUCURSAL" &&
-        (!data.shippingBranchCode || data.shippingBranchCode.trim().length === 0)
-      ) {
-        return false;
-      }
-      return true;
-    },
-    {
-      message:
-        "Debe seleccionar una sucursal oficial de Correo Argentino para el retiro",
-      path: ["shippingBranchCode"],
-    }
-  );
+  }),
+});
 
 export type GuestCheckoutInput = z.input<typeof GuestCheckoutSchema>;
 export type GuestCheckoutOutput = z.output<typeof GuestCheckoutSchema>;

@@ -137,15 +137,20 @@ export function WebOrdersView() {
     fetchOrders();
   };
 
-  const getShippingBadge = (method: string, status: WebOrderDTO["shippingStatus"]) => {
+  const getShippingBadge = (
+    method: string,
+    status: WebOrderDTO["shippingStatus"],
+    methodName?: string | null
+  ) => {
     const methodLabel =
-      method === "RETIRO_LOCAL"
+      methodName?.trim() ||
+      (method === "RETIRO_LOCAL"
         ? "Retiro Salón"
         : method === "CADETERIA_FORMOSA"
         ? "Cadetería"
         : method === "CORREO_ARGENTINO_SUCURSAL"
         ? "Correo Sucursal"
-        : "Correo Domicilio";
+        : "Correo Domicilio");
 
     let color = "bg-slate-100 text-slate-700 border-slate-200";
     if (status === "EN_PREPARACION") color = "bg-blue-50 text-blue-700 border-blue-200";
@@ -471,7 +476,11 @@ export function WebOrdersView() {
 
                         {/* Modalidad & Estado */}
                         <td className="py-3.5 px-4">
-                          {getShippingBadge(order.shippingMethod, order.shippingStatus)}
+                          {getShippingBadge(
+                            order.shippingMethod,
+                            order.shippingStatus,
+                            order.shippingMethodName
+                          )}
                           {order.shippingBranchName && (
                             <div className="text-[10px] text-blue-700 font-medium truncate max-w-[180px] mt-0.5" title={order.shippingBranchName}>
                               Sucursal: {order.shippingBranchName}

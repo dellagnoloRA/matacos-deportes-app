@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { formatCurrency } from "@/lib/utils";
+import { classifyAnalyticsLogisticsBucket } from "@/schemas/shippingConfig";
 import { getSession } from "@/lib/session";
 import {
   GetAnalyticsInputSchema,
@@ -1231,13 +1232,19 @@ export async function getManagerialDashboardData(
 
     for (const sale of currentSales) {
       const rev = Number(sale.total);
-      if (sale.channel !== "WEB") {
+      const bucket = classifyAnalyticsLogisticsBucket({
+        channel: sale.channel,
+        shippingMethod: sale.shippingMethod,
+        shippingMethodType: sale.shippingMethodType,
+      });
+
+      if (bucket === "mostrador") {
         logisticsBuckets.mostrador.count++;
         logisticsBuckets.mostrador.revenue += rev;
-      } else if (sale.shippingMethod === "CADETERIA_FORMOSA") {
+      } else if (bucket === "cadeteria") {
         logisticsBuckets.cadeteria.count++;
         logisticsBuckets.cadeteria.revenue += rev;
-      } else if (sale.shippingMethod === "CORREO_ARGENTINO") {
+      } else if (bucket === "nacional" || bucket === "domicilio") {
         logisticsBuckets.nacional.count++;
         logisticsBuckets.nacional.revenue += rev;
       } else {

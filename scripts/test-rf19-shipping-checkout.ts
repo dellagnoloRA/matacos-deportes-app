@@ -38,6 +38,11 @@ import {
   buildMercadoPagoPayerAddress,
   buildMercadoPagoPreferencePricing,
 } from "../src/server/services/mercadopagoPayload";
+import type { GuestCheckoutInput } from "../src/schemas/ecommerce";
+import {
+  classifyAnalyticsLogisticsBucket,
+  resolveShippingDisplayLabel,
+} from "../src/schemas/shippingConfig";
 
 class RollbackSentinelError extends Error {
   constructor() {
@@ -271,9 +276,101 @@ async function runTests() {
     const item35k = await fx.createItem({ suffix: "35k", price: 35000 });
 
     // ------------------------------------------------------------------------
+    // 0. Rechazo estricto del camino legado (sin shippingMethodId + provincia + localidad)
+    // ------------------------------------------------------------------------
+    console.log("--- 0. Rechazo del camino legado (sin shippingMethodId + destino Georef) ---");
+    const countBeforeLegacy = await tx.sale.count();
+    for (const legacyVal of [
+      "RETIRO_LOCAL",
+      "CADETERIA_FORMOSA",
+      "CORREO_ARGENTINO_DOMICILIO",
+      "CORREO_ARGENTINO_SUCURSAL",
+    ] as const) {
+      const resLegacy = await createGuestOrderService(
+        {
+          ...baseBuyer(),
+          shippingMethod: legacyVal,
+          shippingAddress: "Av. 25 de Mayo 450",
+          shippingCity: "Formosa",
+          shippingPostalCode: "3600",
+          shippingBranchCode: legacyVal === "CORREO_ARGENTINO_SUCURSAL" ? "01001" : null,
+          shippingCost: legacyVal === "RETIRO_LOCAL" ? 0 : 2500,
+          items: [{ variantId: item30k.variant.id, quantity: 1 }],
+        } as unknown as GuestCheckoutInput,
+        { tx }
+      );
+      assert(
+        !resLegacy.success && Boolean(resLegacy.error),
+        `Payload legado (${legacyVal} sin shippingMethodId/destino) rechazado con mensaje claro`,
+        resLegacy.success ? "Aceptado indebidamente" : `Error: ${resLegacy.error}`
+      );
+    }
+    const variantAfterLegacy = await tx.productVariant.findUniqueOrThrow({
+      where: { id: item30k.variant.id },
+    });
+    assert(
+      (await tx.sale.count()) === countBeforeLegacy &&
+        variantAfterLegacy.stockReserved === 0,
+      "Rechazo de payloads legados no crea pedidos ni reserva stock"
+    );
+
+    // ------------------------------------------------------------------------
+    // 0b. Etiquetas de visualización (shippingMethodName) y agrupación Analytics (shippingMethodType)
+    // ------------------------------------------------------------------------
+    console.log("\n--- 0b. shippingMethodName en visualización y shippingMethodType en Analytics ---");
+    assert(
+      resolveShippingDisplayLabel({
+        shippingMethod: "ENVIO_DOMICILIO",
+        shippingMethodName: "Expreso Interior Formosa",
+      }) === "Expreso Interior Formosa",
+      "Usa shippingMethodName cuando existe"
+    );
+    assert(
+      resolveShippingDisplayLabel({
+        shippingMethod: "CORREO_ARGENTINO_DOMICILIO",
+        shippingMethodName: null,
+      }) === "Correo Argentino a Domicilio",
+      "Sin shippingMethodName conserva el mapeo legado"
+    );
+    assert(
+      classifyAnalyticsLogisticsBucket({
+        channel: "WEB",
+        shippingMethod: "ENVIO_DOMICILIO",
+        shippingMethodType: "DOMICILIO",
+      }) === "domicilio",
+      "Analytics agrupa método DOMICILIO configurable fuera de retiro"
+    );
+    assert(
+      classifyAnalyticsLogisticsBucket({
+        channel: "WEB",
+        shippingMethod: "RETIRO_LOCAL",
+        shippingMethodType: "RETIRO",
+      }) === "retiro",
+      "Analytics agrupa método RETIRO configurable en retiro"
+    );
+    assert(
+      classifyAnalyticsLogisticsBucket({
+        channel: "WEB",
+        shippingMethod: "CADETERIA_FORMOSA",
+        shippingMethodType: null,
+      }) === "cadeteria" &&
+        classifyAnalyticsLogisticsBucket({
+          channel: "WEB",
+          shippingMethod: "CORREO_ARGENTINO",
+          shippingMethodType: null,
+        }) === "nacional" &&
+        classifyAnalyticsLogisticsBucket({
+          channel: "WEB",
+          shippingMethod: "RETIRO_LOCAL",
+          shippingMethodType: null,
+        }) === "retiro",
+      "Analytics conserva intacta la clasificación de pedidos legados sin shippingMethodType"
+    );
+
+    // ------------------------------------------------------------------------
     // 1. expectedShippingCost obligatorio en camino RF-19
     // ------------------------------------------------------------------------
-    console.log("--- 1. expectedShippingCost obligatorio y detección de cambio de precio ---");
+    console.log("\n--- 1. expectedShippingCost obligatorio y detección de cambio de precio ---");
     const countBeforeMissing = await tx.sale.count();
     const resMissingExpected = await createGuestOrderService(
       {
@@ -445,46 +542,47 @@ async function runTests() {
       "Orden creada con Moto Formosa y CPA 'p3600abc'",
       resOrderOk.error
     );
-    const createdSaleId = resOrderOk.data!.saleId;
+    if (resOrderOk.success && resOrderOk.data?.saleId) {
+      const createdSaleId = resOrderOk.data.saleId;
 
-    // El admin cambia precio ($ 2.500 -> $ 3.000) y nombre después de creada la orden (Criterios 9 y 17)
-    await tx.shippingMethod.update({
-      where: { id: fx.motoFormosa.id },
-      data: { name: "Moto Formosa Renombrada", price: 3000 },
-    });
+      // El admin cambia precio ($ 2.500 -> $ 3.000) y nombre después de creada la orden (Criterios 9 y 17)
+      await tx.shippingMethod.update({
+        where: { id: fx.motoFormosa.id },
+        data: { name: "Moto Formosa Renombrada", price: 3000 },
+      });
 
-    const persistedSale = await tx.sale.findUniqueOrThrow({
-      where: { id: createdSaleId },
-    });
-    assert(
-      persistedSale.shippingMethodId === fx.motoFormosa.id &&
-        persistedSale.shippingMethodName === "Moto Formosa" &&
-        persistedSale.shippingMethodType === ShippingMethodType.DOMICILIO &&
-        Number(persistedSale.shippingCost) === 2500 &&
-        persistedSale.shippingFreeApplied === false &&
-        persistedSale.shippingProvinceId === FORMOSA_PROVINCE_ID &&
-        persistedSale.shippingProvinceName === "Formosa" &&
-        persistedSale.shippingLocalityId === FORMOSA_CAPITAL_LOCALITY_ID &&
-        persistedSale.shippingLocalityName === "Formosa" &&
-        persistedSale.shippingPostalCode === "P3600ABC" &&
-        persistedSale.shippingCity === "Formosa" &&
-        persistedSale.shippingMethod === "ENVIO_DOMICILIO" &&
-        Number(persistedSale.total) === 32500,
-      "S8 / Criterios 3, 9, 17: snapshot inmutable completo, CPA normalizado P3600ABC y campo legado ENVIO_DOMICILIO",
-      JSON.stringify({
-        name: persistedSale.shippingMethodName,
-        cost: Number(persistedSale.shippingCost),
-        cp: persistedSale.shippingPostalCode,
-        legacy: persistedSale.shippingMethod,
-        total: Number(persistedSale.total),
-      })
-    );
+      const persistedSale = await tx.sale.findUniqueOrThrow({
+        where: { id: createdSaleId },
+      });
+      assert(
+        persistedSale.shippingMethodId === fx.motoFormosa.id &&
+          persistedSale.shippingMethodName === "Moto Formosa" &&
+          persistedSale.shippingMethodType === ShippingMethodType.DOMICILIO &&
+          Number(persistedSale.shippingCost) === 2500 &&
+          persistedSale.shippingFreeApplied === false &&
+          persistedSale.shippingProvinceId === FORMOSA_PROVINCE_ID &&
+          persistedSale.shippingProvinceName === "Formosa" &&
+          persistedSale.shippingLocalityId === FORMOSA_CAPITAL_LOCALITY_ID &&
+          persistedSale.shippingLocalityName === "Formosa" &&
+          persistedSale.shippingPostalCode === "P3600ABC" &&
+          persistedSale.shippingCity === "Formosa" &&
+          persistedSale.shippingMethod === "ENVIO_DOMICILIO" &&
+          Number(persistedSale.total) === 32500,
+        "S8 / Criterios 3, 9, 17: snapshot inmutable completo, CPA normalizado P3600ABC y campo legado ENVIO_DOMICILIO",
+        JSON.stringify({
+          name: persistedSale.shippingMethodName,
+          cost: Number(persistedSale.shippingCost),
+          cp: persistedSale.shippingPostalCode,
+          legacy: persistedSale.shippingMethod,
+          total: Number(persistedSale.total),
+        })
+      );
 
-    // Restaurar precio de Moto Formosa a $ 2.500 para las pruebas siguientes
-    await tx.shippingMethod.update({
-      where: { id: fx.motoFormosa.id },
-      data: { name: "Moto Formosa", price: 2500 },
-    });
+      await tx.shippingMethod.update({
+        where: { id: fx.motoFormosa.id },
+        data: { name: "Moto Formosa", price: 2500 },
+      });
+    }
 
     // Criterio 21: localidad Formosa + CP 3610 (no excluye) -> crea orden OK
     const resCp3610 = await createGuestOrderService(
@@ -521,20 +619,22 @@ async function runTests() {
       { tx }
     );
     assert(resRetiro.success && Boolean(resRetiro.data?.saleId), "RETIRO aceptado sin dirección ni CP", resRetiro.error);
-    const retiroSale = await tx.sale.findUniqueOrThrow({
-      where: { id: resRetiro.data!.saleId },
-    });
-    assert(
-      retiroSale.shippingMethod === "RETIRO_LOCAL" &&
-        retiroSale.shippingMethodType === ShippingMethodType.RETIRO &&
-        retiroSale.shippingPostalCode === null &&
-        retiroSale.shippingProvinceId === FORMOSA_PROVINCE_ID &&
-        retiroSale.shippingProvinceName === "Formosa" &&
-        retiroSale.shippingLocalityId === CLORINDA_LOCALITY_ID &&
-        retiroSale.shippingLocalityName === "Clorinda" &&
-        Boolean(retiroSale.shippingAddress?.includes("Saavedra 241")),
-      "Criterios 11 y 18: RETIRO guarda CP=null, dirección de StoreSetting y destino Clorinda (34049010)"
-    );
+    if (resRetiro.success && resRetiro.data?.saleId) {
+      const retiroSale = await tx.sale.findUniqueOrThrow({
+        where: { id: resRetiro.data.saleId },
+      });
+      assert(
+        retiroSale.shippingMethod === "RETIRO_LOCAL" &&
+          retiroSale.shippingMethodType === ShippingMethodType.RETIRO &&
+          retiroSale.shippingPostalCode === null &&
+          retiroSale.shippingProvinceId === FORMOSA_PROVINCE_ID &&
+          retiroSale.shippingProvinceName === "Formosa" &&
+          retiroSale.shippingLocalityId === CLORINDA_LOCALITY_ID &&
+          retiroSale.shippingLocalityName === "Clorinda" &&
+          Boolean(retiroSale.shippingAddress?.includes("Saavedra 241")),
+        "Criterios 11 y 18: RETIRO guarda CP=null, dirección de StoreSetting y destino Clorinda (34049010)"
+      );
+    }
 
     // ------------------------------------------------------------------------
     // 5. Método desactivado entre cotización y confirmación -> rechazo claro
@@ -605,43 +705,45 @@ async function runTests() {
       resOrderDiscounted.error
     );
 
-    const discountedSale = await tx.sale.findUniqueOrThrow({
-      where: { id: resOrderDiscounted.data!.saleId },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: { product: { select: { name: true } } },
+    if (resOrderDiscounted.success && resOrderDiscounted.data?.saleId) {
+      const discountedSale = await tx.sale.findUniqueOrThrow({
+        where: { id: resOrderDiscounted.data.saleId },
+        include: {
+          items: {
+            include: {
+              variant: {
+                include: { product: { select: { name: true } } },
+              },
             },
           },
         },
-      },
-    });
+      });
 
-    const mpPricingPaid = buildMercadoPagoPreferencePricing(discountedSale);
-    const mpAddressPaid = buildMercadoPagoPayerAddress(discountedSale);
+      const mpPricingPaid = buildMercadoPagoPreferencePricing(discountedSale);
+      const mpAddressPaid = buildMercadoPagoPayerAddress(discountedSale);
 
-    assert(
-      Number(discountedSale.subtotalGross) === 85000 &&
-        Number(discountedSale.discount) === 10000 &&
-        Number(discountedSale.shippingCost) === 2500 &&
-        discountedSale.shippingFreeApplied === false &&
-        Number(discountedSale.total) === 77500,
-      "Sale guarda $ 85.000 bruto - $ 10.000 desc + $ 2.500 envío = $ 77.500 total"
-    );
-    assert(
-      mpPricingPaid.itemsSubtotal === 75000 &&
-        mpPricingPaid.shipments?.cost === 2500 &&
-        mpPricingPaid.totalMercadoPago === 77500,
-      "Total Mercado Pago = productos con descuento ($ 75.000) + envío ($ 2.500) = $ 77.500",
-      JSON.stringify(mpPricingPaid)
-    );
-    assert(
-      mpAddressPaid?.street_name === "Av. Gutnisky 1500" &&
-        mpAddressPaid?.zip_code === "3600",
-      "Mercado Pago payer.address.zip_code envía solo los 4 dígitos del CPA ('P3600ABC' -> '3600')",
-      JSON.stringify(mpAddressPaid)
-    );
+      assert(
+        Number(discountedSale.subtotalGross) === 85000 &&
+          Number(discountedSale.discount) === 10000 &&
+          Number(discountedSale.shippingCost) === 2500 &&
+          discountedSale.shippingFreeApplied === false &&
+          Number(discountedSale.total) === 77500,
+        "Sale guarda $ 85.000 bruto - $ 10.000 desc + $ 2.500 envío = $ 77.500 total"
+      );
+      assert(
+        mpPricingPaid.itemsSubtotal === 75000 &&
+          mpPricingPaid.shipments?.cost === 2500 &&
+          mpPricingPaid.totalMercadoPago === 77500,
+        "Total Mercado Pago = productos con descuento ($ 75.000) + envío ($ 2.500) = $ 77.500",
+        JSON.stringify(mpPricingPaid)
+      );
+      assert(
+        mpAddressPaid?.street_name === "Av. Gutnisky 1500" &&
+          mpAddressPaid?.zip_code === "3600",
+        "Mercado Pago payer.address.zip_code envía solo los 4 dígitos del CPA ('P3600ABC' -> '3600')",
+        JSON.stringify(mpAddressPaid)
+      );
+    }
 
     // Misma compra SIN descuento ($ 85.000 >= $ 80.000) -> envío gratis ($ 0) -> MP total $ 85.000, shipments undefined
     await tx.product.update({
@@ -670,27 +772,29 @@ async function runTests() {
       resOrderFreeShip.error
     );
 
-    const freeShipSale = await tx.sale.findUniqueOrThrow({
-      where: { id: resOrderFreeShip.data!.saleId },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: { product: { select: { name: true } } },
+    if (resOrderFreeShip.success && resOrderFreeShip.data?.saleId) {
+      const freeShipSale = await tx.sale.findUniqueOrThrow({
+        where: { id: resOrderFreeShip.data.saleId },
+        include: {
+          items: {
+            include: {
+              variant: {
+                include: { product: { select: { name: true } } },
+              },
             },
           },
         },
-      },
-    });
-    const mpPricingFree = buildMercadoPagoPreferencePricing(freeShipSale);
-    assert(
-      freeShipSale.shippingFreeApplied === true &&
-        Number(freeShipSale.shippingCost) === 0 &&
-        Number(freeShipSale.total) === 85000 &&
-        mpPricingFree.shipments === undefined &&
-        mpPricingFree.totalMercadoPago === 85000,
-      "Envío gratis: Sale.shippingFreeApplied=true, total=$ 85.000 y MP shipments=undefined"
-    );
+      });
+      const mpPricingFree = buildMercadoPagoPreferencePricing(freeShipSale);
+      assert(
+        freeShipSale.shippingFreeApplied === true &&
+          Number(freeShipSale.shippingCost) === 0 &&
+          Number(freeShipSale.total) === 85000 &&
+          mpPricingFree.shipments === undefined &&
+          mpPricingFree.totalMercadoPago === 85000,
+        "Envío gratis: Sale.shippingFreeApplied=true, total=$ 85.000 y MP shipments=undefined"
+      );
+    }
   });
 
   const [salesAfter, itemsAfter] = await Promise.all([

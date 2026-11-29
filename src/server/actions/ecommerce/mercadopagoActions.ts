@@ -479,6 +479,7 @@ export async function processMercadoPagoPayment(
         customerName: capturedSale.customerName || "Cliente",
         orderCode: capturedSale.invoiceNumber || capturedSale.id,
         shippingMethod: capturedSale.shippingMethod || "RETIRO_LOCAL",
+        shippingMethodName: capturedSale.shippingMethodName ?? null,
         shippingAddress: capturedSale.shippingAddress || "Saavedra 241, Formosa Capital",
         shippingCity: capturedSale.shippingCity || "Formosa",
         total: Number(capturedSale.total),

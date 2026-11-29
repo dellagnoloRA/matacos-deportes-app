@@ -517,8 +517,20 @@ export function formatShippingZonePreview(
 // =========================================================================
 
 export const QuoteDestinationSchema = z.object({
-  provinceId: z.string().trim().min(1, S18_ERR_PROVINCE_REQUIRED),
-  localityId: z.string().trim().min(1, S18_ERR_LOCALITY_REQUIRED),
+  provinceId: z
+    .string({
+      required_error: S18_ERR_PROVINCE_REQUIRED,
+      invalid_type_error: S18_ERR_PROVINCE_REQUIRED,
+    })
+    .trim()
+    .min(1, S18_ERR_PROVINCE_REQUIRED),
+  localityId: z
+    .string({
+      required_error: S18_ERR_LOCALITY_REQUIRED,
+      invalid_type_error: S18_ERR_LOCALITY_REQUIRED,
+    })
+    .trim()
+    .min(1, S18_ERR_LOCALITY_REQUIRED),
 });
 
 export const QuoteCartItemSchema = z.object({
@@ -631,4 +643,89 @@ export function formatEstimatedDeliveryText(
     return `Llega en ${minDays} ${minDays === 1 ? "día hábil" : "días hábiles"}`;
   }
   return `Llega entre ${minDays} y ${maxDays} días hábiles`;
+}
+
+/**
+ * Resuelve la etiqueta visible del método de envío priorizando el snapshot
+ * `shippingMethodName` cuando exista, y conservando el mapeo legado para órdenes previas.
+ */
+export function resolveShippingDisplayLabel(params: {
+  shippingMethod?: string | null;
+  shippingMethodName?: string | null;
+  compact?: boolean;
+}): string {
+  const snapshotName = params.shippingMethodName?.trim();
+  if (snapshotName) {
+    return snapshotName;
+  }
+
+  const legacy = (params.shippingMethod || "").trim();
+  if (params.compact) {
+    switch (legacy) {
+      case "RETIRO_LOCAL":
+        return "Retiro Salón";
+      case "CADETERIA_FORMOSA":
+        return "Cadetería";
+      case "CORREO_ARGENTINO_SUCURSAL":
+        return "Correo Sucursal";
+      case "CORREO_ARGENTINO":
+      case "CORREO_ARGENTINO_DOMICILIO":
+        return "Correo Domicilio";
+      case "ENVIO_DOMICILIO":
+        return "Envío a Domicilio";
+      default:
+        return legacy || "Retiro Salón";
+    }
+  }
+
+  switch (legacy) {
+    case "RETIRO_LOCAL":
+      return "Retiro en local (Saavedra 241)";
+    case "CADETERIA_FORMOSA":
+      return "Cadetería en Formosa Capital";
+    case "CORREO_ARGENTINO":
+    case "CORREO_ARGENTINO_DOMICILIO":
+      return "Correo Argentino a Domicilio";
+    case "CORREO_ARGENTINO_SUCURSAL":
+      return "Correo Argentino (Sucursal)";
+    case "ENVIO_DOMICILIO":
+      return "Envío a Domicilio";
+    default:
+      return legacy || "Retiro en local (Saavedra 241)";
+  }
+}
+
+export type AnalyticsLogisticsBucketKey =
+  | "mostrador"
+  | "cadeteria"
+  | "retiro"
+  | "nacional"
+  | "domicilio";
+
+/**
+ * Clasifica una venta para la distribución logística de Analytics:
+ * - Si existe `shippingMethodType` (órdenes RF-19), agrupa por tipo (`DOMICILIO` vs `RETIRO`).
+ * - Si `shippingMethodType` es nulo (órdenes históricas), preserva el conteo legado exacto.
+ */
+export function classifyAnalyticsLogisticsBucket(sale: {
+  channel: string;
+  shippingMethod: string | null;
+  shippingMethodType?: ShippingMethodTypeValue | null;
+}): AnalyticsLogisticsBucketKey {
+  if (sale.channel !== "WEB") {
+    return "mostrador";
+  }
+  if (sale.shippingMethodType === "DOMICILIO") {
+    return "domicilio";
+  }
+  if (sale.shippingMethodType === "RETIRO") {
+    return "retiro";
+  }
+  if (sale.shippingMethod === "CADETERIA_FORMOSA") {
+    return "cadeteria";
+  }
+  if (sale.shippingMethod === "CORREO_ARGENTINO") {
+    return "nacional";
+  }
+  return "retiro";
 }

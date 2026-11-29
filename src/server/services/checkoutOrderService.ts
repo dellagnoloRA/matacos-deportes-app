@@ -3,7 +3,6 @@ import { prisma } from "@/lib/prisma";
 import {
   GuestCheckoutSchema,
   type GuestCheckoutInput,
-  type ShippingMethod,
 } from "@/schemas/ecommerce";
 import { WEB_ORDER_RESERVATION_MINUTES } from "@/types/ecommerce";
 import { formatCurrency } from "@/lib/utils";
@@ -13,14 +12,6 @@ import {
   resolveEffectiveVariantPricing,
   type CheckoutShippingErrorCode,
 } from "@/server/services/shippingConfigService";
-
-const DEFAULT_LEGACY_SHIPPING_COSTS: Record<ShippingMethod, number> = {
-  RETIRO_LOCAL: 0,
-  CADETERIA_FORMOSA: 2500,
-  CORREO_ARGENTINO: 7500,
-  CORREO_ARGENTINO_DOMICILIO: 7500,
-  CORREO_ARGENTINO_SUCURSAL: 5500,
-};
 
 export interface GuestOrderItemSummary {
   variantId: string;
@@ -191,11 +182,6 @@ export async function createGuestOrderService(
     }
     const variantIds = Array.from(consolidatedItemsMap.keys());
 
-    const isConfigurableShippingFlow =
-      validated.shippingMethodId !== undefined ||
-      validated.shippingProvinceId !== undefined ||
-      validated.shippingLocalityId !== undefined;
-
     const executeInTx = async (
       tx: Prisma.TransactionClient
     ): Promise<GuestOrderCreatedResult> => {
@@ -292,86 +278,43 @@ export async function createGuestOrderService(
         });
       }
 
-      // 2. Resolver envío DENTRO de la misma transacción (RF-19 o legado temporal en 4a)
-      let shippingMethodLegacy: string;
-      let shippingCost: number;
-      let effectiveAddress: string;
-      let effectiveCity: string;
-      let effectivePostalCode: string | null;
-      let shippingBranchCode: string | null = null;
-      let shippingBranchName: string | null = null;
+      // 2. Resolver envío RF-19 DENTRO de la misma transacción (sin rama legada)
+      const shippingCheck = await resolveAndValidateCheckoutShippingTx(tx, {
+        shippingMethodId: validated.shippingMethodId,
+        provinceId: validated.shippingProvinceId,
+        localityId: validated.shippingLocalityId,
+        shippingAddress: validated.shippingAddress,
+        shippingPostalCode: validated.shippingPostalCode,
+        expectedShippingCost: validated.expectedShippingCost,
+        subtotalAfterDiscounts: subtotalProducts,
+      });
 
-      // Campos snapshot RF-19 (S8)
-      let shippingMethodId: string | null = null;
-      let shippingMethodName: string | null = null;
-      let shippingMethodType: ShippingMethodType | null = null;
-      let shippingFreeApplied: boolean | null = null;
-      let shippingZoneMatched: string | null = null;
-      let shippingProvinceId: string | null = null;
-      let shippingProvinceName: string | null = null;
-      let shippingLocalityId: string | null = null;
-      let shippingLocalityName: string | null = null;
-
-      if (isConfigurableShippingFlow) {
-        const shippingCheck = await resolveAndValidateCheckoutShippingTx(tx, {
-          shippingMethodId: validated.shippingMethodId,
-          provinceId: validated.shippingProvinceId,
-          localityId: validated.shippingLocalityId,
-          shippingAddress: validated.shippingAddress,
-          shippingPostalCode: validated.shippingPostalCode,
-          expectedShippingCost: validated.expectedShippingCost,
-          subtotalAfterDiscounts: subtotalProducts,
-        });
-
-        if (!shippingCheck.success) {
-          throw new CheckoutOrderDomainError(
-            shippingCheck.code,
-            shippingCheck.error,
-            {
-              recalculatedShippingCost: shippingCheck.recalculatedShippingCost,
-              freeShippingApplied: shippingCheck.freeShippingApplied,
-            }
-          );
-        }
-
-        const snap = shippingCheck.snapshot;
-        shippingMethodLegacy = snap.legacyShippingMethod;
-        shippingCost = snap.shippingCost;
-        effectiveAddress = snap.effectiveAddress;
-        effectiveCity = snap.effectiveCity;
-        effectivePostalCode = snap.effectivePostalCode;
-        shippingMethodId = snap.shippingMethodId;
-        shippingMethodName = snap.shippingMethodName;
-        shippingMethodType = snap.shippingMethodType;
-        shippingFreeApplied = snap.shippingFreeApplied;
-        shippingZoneMatched = snap.shippingZoneMatched;
-        shippingProvinceId = snap.shippingProvinceId;
-        shippingProvinceName = snap.shippingProvinceName;
-        shippingLocalityId = snap.shippingLocalityId;
-        shippingLocalityName = snap.shippingLocalityName;
-      } else {
-        // Camino legado (compatibilidad SOLO durante Tanda 4a; en Tanda 4b se rechaza)
-        const legacyMethod: ShippingMethod =
-          validated.shippingMethod ?? "RETIRO_LOCAL";
-        shippingMethodLegacy = legacyMethod;
-        shippingCost =
-          validated.shippingCost !== undefined
-            ? validated.shippingCost
-            : DEFAULT_LEGACY_SHIPPING_COSTS[legacyMethod];
-
-        effectiveAddress = "Retiro en Salón — Saavedra 241, Formosa Capital";
-        if (legacyMethod === "CORREO_ARGENTINO_SUCURSAL") {
-          effectiveAddress = validated.shippingBranchName
-            ? `Sucursal Correo Argentino: ${validated.shippingBranchName} (${validated.shippingBranchCode || ""})`
-            : "Sucursal Correo Argentino";
-        } else if (legacyMethod !== "RETIRO_LOCAL") {
-          effectiveAddress = (validated.shippingAddress || "").trim();
-        }
-        effectiveCity = validated.shippingCity?.trim() || "Formosa";
-        effectivePostalCode = validated.shippingPostalCode?.trim() || "3600";
-        shippingBranchCode = validated.shippingBranchCode ?? null;
-        shippingBranchName = validated.shippingBranchName ?? null;
+      if (!shippingCheck.success) {
+        throw new CheckoutOrderDomainError(
+          shippingCheck.code,
+          shippingCheck.error,
+          {
+            recalculatedShippingCost: shippingCheck.recalculatedShippingCost,
+            freeShippingApplied: shippingCheck.freeShippingApplied,
+          }
+        );
       }
+
+      const snap = shippingCheck.snapshot;
+      const shippingMethodLegacy = snap.legacyShippingMethod;
+      const shippingCost = snap.shippingCost;
+      const effectiveAddress = snap.effectiveAddress;
+      const effectiveCity = snap.effectiveCity;
+      const effectivePostalCode = snap.effectivePostalCode;
+      const shippingMethodId = snap.shippingMethodId;
+      const shippingMethodName = snap.shippingMethodName;
+      const shippingMethodType = snap.shippingMethodType;
+      const shippingFreeApplied = snap.shippingFreeApplied;
+      const shippingZoneMatched = snap.shippingZoneMatched;
+      const shippingProvinceId = snap.shippingProvinceId;
+      const shippingProvinceName = snap.shippingProvinceName;
+      const shippingLocalityId = snap.shippingLocalityId;
+      const shippingLocalityName = snap.shippingLocalityName;
 
       const totalOrder = Math.round((subtotalProducts + shippingCost) * 100) / 100;
 
@@ -423,8 +366,8 @@ export async function createGuestOrderService(
           shippingAddress: effectiveAddress,
           shippingCity: effectiveCity,
           shippingPostalCode: effectivePostalCode,
-          shippingBranchCode,
-          shippingBranchName,
+          shippingBranchCode: null,
+          shippingBranchName: null,
           // Snapshot RF-19 S8
           shippingMethodId,
           shippingMethodName,

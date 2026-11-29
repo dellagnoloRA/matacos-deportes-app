@@ -530,6 +530,7 @@ export async function verifyTransferPayment(
           customerName: sale.customerName || "Cliente",
           orderCode: normalizedOrderCode,
           shippingMethod: sale.shippingMethod || "RETIRO_LOCAL",
+          shippingMethodName: sale.shippingMethodName ?? null,
           shippingAddress: sale.shippingAddress || "Saavedra 241, Formosa Capital",
           shippingCity: sale.shippingCity || "Formosa",
           total: Number(sale.total),

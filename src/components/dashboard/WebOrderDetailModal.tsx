@@ -643,13 +643,14 @@ export function WebOrderDetailModal({
                   <span>Método y Destino de Envío</span>
                 </h4>
                 <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800">
-                  {order.shippingMethod === "RETIRO_LOCAL"
-                    ? "Retiro en Saavedra 241"
-                    : order.shippingMethod === "CADETERIA_FORMOSA"
-                    ? "Cadetería Formosa"
-                    : order.shippingMethod === "CORREO_ARGENTINO_SUCURSAL"
-                    ? "Correo Arg (Sucursal)"
-                    : "Correo Arg (Domicilio)"}
+                  {order.shippingMethodName?.trim() ||
+                    (order.shippingMethod === "RETIRO_LOCAL"
+                      ? "Retiro en Saavedra 241"
+                      : order.shippingMethod === "CADETERIA_FORMOSA"
+                      ? "Cadetería Formosa"
+                      : order.shippingMethod === "CORREO_ARGENTINO_SUCURSAL"
+                      ? "Correo Arg (Sucursal)"
+                      : "Correo Arg (Domicilio)")}
                 </span>
               </div>
 

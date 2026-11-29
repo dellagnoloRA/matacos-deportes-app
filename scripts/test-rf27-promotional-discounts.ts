@@ -319,12 +319,20 @@ async function runTests() {
   
 // Variante ya creada arriba
 
+  const retiroMethod = await prisma.shippingMethod.findUnique({
+    where: { systemKey: "RETIRO_LOCAL" },
+  });
+  assert(Boolean(retiroMethod), "Método base RETIRO_LOCAL disponible en BD para prueba RF-27");
+
   const webOrderRes = await createGuestOrder({
     customerName: "Cliente Test Descuentos",
     customerDni: "35123456",
     customerEmail: "testpromo@matacos.com",
     customerPhone: "3704123456",
-    shippingMethod: "RETIRO_LOCAL",
+    shippingMethodId: retiroMethod!.id,
+    shippingProvinceId: "34",
+    shippingLocalityId: "34014020",
+    expectedShippingCost: Number(retiroMethod!.price),
     acceptedTerms: true,
     acceptedPrivacy: true,
     items: [

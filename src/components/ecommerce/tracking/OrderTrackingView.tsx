@@ -211,7 +211,9 @@ export function OrderTrackingView({
               {/* Estado Logístico */}
               <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
                 <div className="flex items-start gap-3">
-                  {order.shippingMethod === "RETIRO_LOCAL" ? (
+                  {order.shippingMethodType === "RETIRO" ||
+                  (!order.shippingMethodType &&
+                    order.shippingMethod === "RETIRO_LOCAL") ? (
                     <MapPin className="w-5 h-5 text-[#00A811] shrink-0 mt-0.5" />
                   ) : (
                     <Truck className="w-5 h-5 text-slate-700 shrink-0 mt-0.5" />
@@ -220,6 +222,11 @@ export function OrderTrackingView({
                     <p className="font-extrabold text-slate-900">
                       Estado logístico: {order.shippingStatus.replace(/_/g, " ")}
                     </p>
+                    {order.shippingMethodName?.trim() && (
+                      <p className="font-bold text-slate-800">
+                        {order.shippingMethodName}
+                      </p>
+                    )}
                     <p className="text-slate-600">
                       {order.shippingAddress}
                       {order.shippingCity ? `, ${order.shippingCity}` : ""}
