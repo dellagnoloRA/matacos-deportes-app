@@ -325,6 +325,8 @@ async function runTests() {
     customerEmail: "testpromo@matacos.com",
     customerPhone: "3704123456",
     shippingMethod: "RETIRO_LOCAL",
+    acceptedTerms: true,
+    acceptedPrivacy: true,
     items: [
       {
         variantId: variantA.id,
@@ -418,6 +420,7 @@ async function runTests() {
   console.log("\n[13/13] Limpieza de entorno de pruebas...");
   // Eliminar ventas y reservas de prueba
   if (orderId) {
+    await prisma.legalConsentLog.deleteMany({ where: { saleId: orderId } });
     await prisma.saleItem.deleteMany({ where: { saleId: orderId } });
     await prisma.sale.delete({ where: { id: orderId } });
   }

@@ -234,20 +234,51 @@ async function runTests() {
   // --------------------------------------------------------------------------
   console.log("\n--- 4. Ciclo de Vida de Pedidos Web, Despacho y Restitución Atómica ---");
 
-  // Buscamos una variante disponible en la base de datos
-  const testVariant = await prisma.productVariant.findFirst({
-    include: { product: true },
-  });
+  // Preparamos una variante aislada con stock propio para no depender del inventario local
+  const [baseCat, baseBrand, baseDisc] = await Promise.all([
+    prisma.category.findFirst(),
+    prisma.brand.findFirst(),
+    prisma.discipline.findFirst(),
+  ]);
 
-  if (!testVariant) {
-    console.log("  [INFO] No se encontró variante en base de datos. Se omite prueba transaccional directa de DB.");
+  if (!baseCat || !baseBrand || !baseDisc) {
+    console.log("  [INFO] Faltan datos base (categoría/marca/disciplina). Se omite prueba transaccional directa de DB.");
   } else {
-    console.log(`  [INFO] Variante de prueba: SKU ${testVariant.sku} (Stock Salón: ${testVariant.stockStore}, Reservado: ${testVariant.stockReserved})`);
+    const runTag = `RF1925-${Date.now()}`;
+    const tempProduct = await prisma.product.create({
+      data: {
+        name: `TEST-RF19-RF25 Producto Logística ${runTag}`,
+        slug: `test-rf19-rf25-${runTag.toLowerCase()}`,
+        price: 25000,
+        categoryId: baseCat.id,
+        brandId: baseBrand.id,
+        disciplineId: baseDisc.id,
+        active: true,
+        status: "PUBLISHED",
+      },
+    });
+    const testVariant = await prisma.productVariant.create({
+      data: {
+        productId: tempProduct.id,
+        size: "42",
+        color: "Negro",
+        sku: `SKU-${runTag}`,
+        stockStore: 10,
+        stockWarehouse: 5,
+        stockReserved: 0,
+        price: 25000,
+      },
+      include: { product: true },
+    });
+
+    console.log(`  [INFO] Variante aislada de prueba: SKU ${testVariant.sku} (Stock Salón: ${testVariant.stockStore}, Depósito: ${testVariant.stockWarehouse}, Reservado: ${testVariant.stockReserved})`);
 
     const initialStockStore = testVariant.stockStore;
     const initialReserved = testVariant.stockReserved;
+    const createdSaleIds: string[] = [];
 
-    // 4.1 Crear Orden Web de prueba en PENDIENTE_PAGO
+    try {
+    // 4.1 Crear Orden Web de prueba
     const orderRes = await createGuestOrder({
       customerName: "Comprador Test Logística",
       customerDni: "33999888",
@@ -274,6 +305,7 @@ async function runTests() {
 
     assert(orderRes.success && Boolean(orderRes.data), "createGuestOrder crea la orden web exitosamente");
     const orderId = orderRes.data!.saleId;
+    createdSaleIds.push(orderId);
 
     // Verificar incremento de stockReserved
     const variantAfterReserve = await prisma.productVariant.findUnique({
@@ -326,6 +358,10 @@ async function runTests() {
       (variantAfterCancel?.stockReserved ?? 0) === initialReserved,
       `stockReserved fue liberado atómicamente al anular [Actual: ${variantAfterCancel?.stockReserved}, Original: ${initialReserved}]`
     );
+    assert(
+      (variantAfterCancel?.stockStore ?? 0) === initialStockStore,
+      `stockStore permaneció intacto al anular orden no cobrada [Actual: ${variantAfterCancel?.stockStore}, Original: ${initialStockStore}]`
+    );
 
     // 4.4 Probar anulación de orden COMPLETADA (simulando pago y salida de stockStore)
     const completedSale = await prisma.sale.create({
@@ -360,6 +396,7 @@ async function runTests() {
         },
       },
     });
+    createdSaleIds.push(completedSale.id);
 
     // Simular que el stock físico ya se había descontado
     await prisma.productVariant.update({
@@ -398,23 +435,17 @@ async function runTests() {
 
     assert(Boolean(movement), "Se registró el movimiento de inventario inmutable ANULACION_VENTA en PostgreSQL");
     assert(movement?.quantity === 2, "La cantidad asentada en el movimiento ANULACION_VENTA es +2 u.");
-
-    // Limpieza de órdenes de prueba creadas
-    await prisma.saleItem.deleteMany({ where: { saleId: { in: [orderId, completedSale.id] } } });
-    if (movement) {
-      await prisma.inventoryMovement.delete({ where: { id: movement.id } });
+    } finally {
+      // Limpieza garantizada de registros temporales creados por la prueba
+      await prisma.inventoryMovement.deleteMany({ where: { variantId: testVariant.id } }).catch(() => {});
+      if (createdSaleIds.length > 0) {
+        await prisma.legalConsentLog.deleteMany({ where: { saleId: { in: createdSaleIds } } }).catch(() => {});
+        await prisma.saleItem.deleteMany({ where: { saleId: { in: createdSaleIds } } }).catch(() => {});
+        await prisma.sale.deleteMany({ where: { id: { in: createdSaleIds } } }).catch(() => {});
+      }
+      await prisma.product.delete({ where: { id: tempProduct.id } }).catch(() => {});
+      console.log("  [INFO] Datos temporales de prueba limpiados correctamente.");
     }
-    await prisma.sale.deleteMany({ where: { id: { in: [orderId, completedSale.id] } } });
-
-    // Restaurar stock original de la variante
-    await prisma.productVariant.update({
-      where: { id: testVariant.id },
-      data: {
-        stockStore: initialStockStore,
-        stockReserved: initialReserved,
-      },
-    });
-    console.log("  [INFO] Existencias y estado de variante restaurados a valores originales.");
   }
 
   // --------------------------------------------------------------------------

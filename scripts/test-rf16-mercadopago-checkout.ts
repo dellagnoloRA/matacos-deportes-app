@@ -26,22 +26,48 @@ async function runRf16Tests() {
     }
   }
 
-  // 0. Obtener variante disponible para pruebas
-  const sampleVariant = await prisma.productVariant.findFirst({
-    where: {
-      product: { active: true },
-      stockStore: { gte: 5 },
+  // 0. Preparar producto y variante aislados con stock propio (sin mutar inventario real)
+  const [baseCat, baseBrand, baseDisc] = await Promise.all([
+    prisma.category.findFirst(),
+    prisma.brand.findFirst(),
+    prisma.discipline.findFirst(),
+  ]);
+
+  if (!baseCat || !baseBrand || !baseDisc) {
+    console.error("❌ Faltan datos base (categoría/marca/disciplina) en la base local.");
+    process.exit(1);
+  }
+
+  const runTag = `RF16-${Date.now()}`;
+  const tempProduct = await prisma.product.create({
+    data: {
+      name: `TEST-RF16 Producto Pasarela ${runTag}`,
+      slug: `test-rf16-pasarela-${runTag.toLowerCase()}`,
+      price: 15000,
+      categoryId: baseCat.id,
+      brandId: baseBrand.id,
+      disciplineId: baseDisc.id,
+      active: true,
+      status: "PUBLISHED",
+    },
+  });
+
+  const sampleVariant = await prisma.productVariant.create({
+    data: {
+      productId: tempProduct.id,
+      size: "Único",
+      color: "Negro",
+      sku: `SKU-${runTag}`,
+      stockStore: 10,
+      stockWarehouse: 5,
+      stockReserved: 0,
+      price: 15000,
     },
     include: { product: true },
   });
 
-  if (!sampleVariant) {
-    console.error("❌ No se encontró ninguna variante activa con stockStore >= 5.");
-    process.exit(1);
-  }
-
-  console.log(`📦 Variante para pruebas: ${sampleVariant.product.name} (Talle ${sampleVariant.size} - ${sampleVariant.color})`);
-  console.log(`   Stock Salón: ${sampleVariant.stockStore} | Stock Reservado: ${sampleVariant.stockReserved}\n`);
+  console.log(`📦 Variante aislada para pruebas: ${sampleVariant.product.name} (Talle ${sampleVariant.size} - ${sampleVariant.color})`);
+  console.log(`   Stock Salón: ${sampleVariant.stockStore} | Depósito: ${sampleVariant.stockWarehouse} | Reservado: ${sampleVariant.stockReserved}\n`);
 
   const createdSaleIds: string[] = [];
 
@@ -273,9 +299,12 @@ async function runRf16Tests() {
     // Limpieza de registros temporales de prueba
     // --------------------------------------------------------------------------
     console.log("\n🧹 Limpiando registros de prueba generados...");
+    await prisma.inventoryMovement.deleteMany({
+      where: { variantId: sampleVariant.id },
+    }).catch(() => {});
     for (const saleId of createdSaleIds) {
-      await prisma.inventoryMovement.deleteMany({
-        where: { reason: { contains: saleId } },
+      await prisma.legalConsentLog.deleteMany({
+        where: { saleId },
       }).catch(() => {});
       await prisma.salePayment.deleteMany({
         where: { saleId },
@@ -287,6 +316,9 @@ async function runRf16Tests() {
         where: { id: saleId },
       }).catch(() => {});
     }
+    await prisma.product.delete({
+      where: { id: tempProduct.id },
+    }).catch(() => {});
   }
 
   console.log("\n================================================================================");
