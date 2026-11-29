@@ -18,6 +18,68 @@ export const S20_ERR_EXCLUDED_LOCALITY_WRONG_PROVINCE =
 export const S20_ERR_LOCALITY_INCLUDED_AND_EXCLUDED =
   "La localidad no puede estar incluida y excluida a la vez en el mismo método." as const;
 
+/**
+ * Mensajes exactos de validación de destino exigidos por RF-19 S18.
+ */
+export const S18_ERR_PROVINCE_REQUIRED = "Seleccioná una provincia." as const;
+export const S18_ERR_PROVINCE_INVALID =
+  "La provincia seleccionada no es válida." as const;
+export const S18_ERR_LOCALITY_REQUIRED = "Seleccioná una localidad." as const;
+export const S18_ERR_LOCALITY_INVALID =
+  "La localidad seleccionada no es válida." as const;
+export const S18_ERR_LOCALITY_WRONG_PROVINCE =
+  "La localidad seleccionada no pertenece a la provincia elegida." as const;
+export const S18_ERR_POSTAL_CODE_INVALID =
+  "Ingresá un código postal válido: 4 dígitos (ej. 3600) o CPA (ej. P3600ABC)." as const;
+
+/**
+ * Mensajes de validación en confirmación de checkout (RF-19 Parte 4a).
+ */
+export const SHIPPING_PRICE_CHANGED_ERROR =
+  "El costo de envío cambió. Revisá el nuevo importe antes de confirmar." as const;
+export const SHIPPING_EXPECTED_COST_REQUIRED_ERROR =
+  "Debés confirmar el costo de envío cotizado antes de finalizar el pedido." as const;
+export const SHIPPING_METHOD_UNAVAILABLE_ERROR =
+  "El método de envío seleccionado ya no está disponible para tu destino o importe actual. Volvé a cotizar y elegí otra opción." as const;
+
+const ARGENTINA_POSTAL_CODE_REGEX = /^(\d{4}|[A-Z]\d{4}[A-Z]{3})$/;
+
+export type PostalCodeValidationResult =
+  | { valid: true; normalized: string }
+  | { valid: false; error: typeof S18_ERR_POSTAL_CODE_INVALID };
+
+/**
+ * Normaliza (sin espacios, en mayúsculas) y valida formato de CP argentino
+ * (4 dígitos o CPA: letra + 4 dígitos + 3 letras). Regla 4 y S18.
+ */
+export function normalizeAndValidatePostalCode(
+  rawPostalCode: string | null | undefined
+): PostalCodeValidationResult {
+  if (typeof rawPostalCode !== "string") {
+    return { valid: false, error: S18_ERR_POSTAL_CODE_INVALID };
+  }
+  const normalized = rawPostalCode.replace(/\s+/g, "").toUpperCase();
+  if (!ARGENTINA_POSTAL_CODE_REGEX.test(normalized)) {
+    return { valid: false, error: S18_ERR_POSTAL_CODE_INVALID };
+  }
+  return { valid: true, normalized };
+}
+
+/**
+ * Extrae únicamente los 4 dígitos numéricos de un CP o CPA normalizado
+ * (ej. "P3600ABC" -> "3600", "3600" -> "3600") para integraciones externas como Mercado Pago.
+ */
+export function extractFourDigitPostalCode(
+  postalCode: string | null | undefined
+): string | undefined {
+  if (!postalCode) return undefined;
+  const digits = postalCode.replace(/\D/g, "");
+  if (digits.length >= 4) {
+    return digits.slice(0, 4);
+  }
+  return undefined;
+}
+
 export const ShippingMethodTypeSchema = z.enum(["DOMICILIO", "RETIRO"]);
 export type ShippingMethodTypeValue = z.infer<typeof ShippingMethodTypeSchema>;
 
@@ -448,4 +510,125 @@ export function formatShippingZonePreview(
   });
 
   return parts.join("; ");
+}
+
+// =========================================================================
+// ESQUEMAS Y CONTRATOS DE COTIZACIÓN PÚBLICA (CHECKOUT Y PDP — RF-19 S4–S10, S18–S19)
+// =========================================================================
+
+export const QuoteDestinationSchema = z.object({
+  provinceId: z.string().trim().min(1, S18_ERR_PROVINCE_REQUIRED),
+  localityId: z.string().trim().min(1, S18_ERR_LOCALITY_REQUIRED),
+});
+
+export const QuoteCartItemSchema = z.object({
+  variantId: z.string().trim().min(1, "ID de variante inválido."),
+  quantity: z.coerce
+    .number({ invalid_type_error: "La cantidad debe ser un número entero." })
+    .int("La cantidad debe ser un número entero.")
+    .min(1, "La cantidad mínima por artículo es 1.")
+    .max(999, "La cantidad máxima por ítem es de 999 unidades."),
+});
+
+export const QuoteCartShippingSchema = QuoteDestinationSchema.extend({
+  items: z
+    .array(QuoteCartItemSchema)
+    .min(1, "El carrito debe contener al menos un artículo para cotizar el envío."),
+});
+export type QuoteCartShippingInput = z.input<typeof QuoteCartShippingSchema>;
+
+export const QuoteProductShippingSchema = QuoteDestinationSchema.extend({
+  productId: z.string().trim().min(1, "El identificador del producto es obligatorio."),
+  variantId: z.string().trim().min(1).optional().nullable(),
+  quantity: z.coerce
+    .number({ invalid_type_error: "La cantidad debe ser un número entero." })
+    .int("La cantidad debe ser un número entero.")
+    .min(1, "La cantidad mínima es 1.")
+    .max(999, "La cantidad máxima es 999.")
+    .optional()
+    .default(1),
+});
+export type QuoteProductShippingInput = z.input<typeof QuoteProductShippingSchema>;
+
+export interface ValidatedShippingDestination {
+  provinceId: string;
+  provinceName: string;
+  localityId: string;
+  localityName: string;
+  departmentName: string | null;
+}
+
+export interface QuotedShippingMethod {
+  id: string;
+  systemKey: string | null;
+  name: string;
+  description: string | null;
+  type: ShippingMethodTypeValue;
+  requiresAddress: boolean;
+  basePrice: number;
+  finalPrice: number;
+  freeShippingApplied: boolean;
+  isFree: boolean;
+  freeShippingFromAmount: number | null;
+  estimatedDaysMin: number;
+  estimatedDaysMax: number;
+  estimatedDeliveryText: string;
+  displayOrder: number;
+  zoneMatched: string;
+}
+
+export interface ShippingQuoteData {
+  destination: ValidatedShippingDestination;
+  subtotalGross: number;
+  totalDiscount: number;
+  subtotalAfterDiscounts: number;
+  methods: QuotedShippingMethod[];
+  storePickupInfo: StorePickupInfo;
+}
+
+export type ShippingQuoteErrorCode =
+  | "DESTINATION_INVALID"
+  | "VALIDATION_ERROR"
+  | "CART_EMPTY_OR_INVALID"
+  | "INTERNAL_ERROR";
+
+export interface ShippingQuoteResult {
+  success: boolean;
+  data?: ShippingQuoteData;
+  code?: ShippingQuoteErrorCode;
+  error?: string;
+  fieldErrors?: Record<string, string>;
+}
+
+/**
+ * Formatea el plazo estimado de entrega legible para el comprador.
+ */
+export function formatEstimatedDeliveryText(
+  type: ShippingMethodTypeValue,
+  minDays: number,
+  maxDays: number
+): string {
+  if (type === "RETIRO") {
+    if (minDays === 0 && maxDays === 0) {
+      return "Disponible en el día en horario comercial";
+    }
+    if (minDays === 0 && maxDays === 1) {
+      return "Disponible en el día o en 24 hs hábiles";
+    }
+    if (minDays === maxDays) {
+      return `Listo para retirar en ${minDays} ${minDays === 1 ? "día hábil" : "días hábiles"}`;
+    }
+    return `Listo para retirar entre ${minDays} y ${maxDays} días hábiles`;
+  }
+
+  if (minDays === 0 && maxDays === 0) {
+    return "Entrega en el día";
+  }
+  if (minDays === 0 && maxDays === 1) {
+    return "Entrega en el día o en 24 hs hábiles";
+  }
+  if (minDays === maxDays) {
+    return `Llega en ${minDays} ${minDays === 1 ? "día hábil" : "días hábiles"}`;
+  }
+  return `Llega entre ${minDays} y ${maxDays} días hábiles`;
 }
