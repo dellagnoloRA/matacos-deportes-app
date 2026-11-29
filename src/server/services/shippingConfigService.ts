@@ -299,7 +299,7 @@ function serializeShippingMethod(
   };
 }
 
-async function readStorePickupInfo(
+export async function readStorePickupInfo(
   db: Prisma.TransactionClient | typeof prisma
 ): Promise<StorePickupInfo> {
   const setting = await db.storeSetting.findUnique({

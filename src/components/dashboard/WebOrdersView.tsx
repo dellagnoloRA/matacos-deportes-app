@@ -28,7 +28,6 @@ import {
 } from "@/server/actions/ecommerce/webOrdersActions";
 import { WebOrderDetailModal } from "./WebOrderDetailModal";
 import { WebOrderPackingSlipModal } from "./WebOrderPackingSlipModal";
-import { CORREO_ARGENTINO_TRACKING_URL } from "@/lib/emailService";
 
 type ActiveTab =
   | "TODAS"
@@ -488,15 +487,25 @@ export function WebOrdersView() {
                           )}
                           {order.shippingTrackingCode && (
                             <div className="mt-1">
-                              <a
-                                href={CORREO_ARGENTINO_TRACKING_URL}
-                                target="_blank"
-                                rel="noopener noreferrer"
-                                className="text-[10px] font-mono font-bold text-indigo-600 hover:underline flex items-center gap-1"
-                              >
-                                <span>Guía: {order.shippingTrackingCode}</span>
-                                <ExternalLink className="w-2.5 h-2.5" />
-                              </a>
+                              {order.shippingTrackingUrl || order.correoArgentinoTrackingUrl ? (
+                                <a
+                                  href={
+                                    order.shippingTrackingUrl ||
+                                    order.correoArgentinoTrackingUrl ||
+                                    undefined
+                                  }
+                                  target="_blank"
+                                  rel="noopener noreferrer"
+                                  className="text-[10px] font-mono font-bold text-indigo-600 hover:underline flex items-center gap-1"
+                                >
+                                  <span>Seguimiento: {order.shippingTrackingCode}</span>
+                                  <ExternalLink className="w-2.5 h-2.5" />
+                                </a>
+                              ) : (
+                                <span className="text-[10px] font-mono font-bold text-slate-600">
+                                  Seguimiento: {order.shippingTrackingCode}
+                                </span>
+                              )}
                             </div>
                           )}
                         </td>

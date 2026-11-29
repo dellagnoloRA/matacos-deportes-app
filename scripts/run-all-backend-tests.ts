@@ -137,6 +137,11 @@ const SUITES = [
     rf: "RF-19 (Parte 4a-C)",
     script: "scripts/test-rf19-shipping-checkout.ts",
   },
+  {
+    name: "Seguimiento Manual, Enlace con Plantilla y Transiciones",
+    rf: "RF-19 (Parte 5 — S11)",
+    script: "scripts/test-rf19-shipping-tracking.ts",
+  },
 ];
 
 async function main() {

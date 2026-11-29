@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import {
   X,
   Package,
@@ -30,7 +30,13 @@ import {
   cancelWebOrderAction,
   verifyWebOrderTransferPaymentAction,
 } from "@/server/actions/ecommerce/webOrdersActions";
-import { CORREO_ARGENTINO_TRACKING_URL } from "@/lib/emailService";
+import {
+  buildTrackingUrl,
+  getAllowedShippingStatusTransitions,
+  resolveOrderShippingMethodType,
+  resolveShippingDisplayLabel,
+  type ShippingStatusValue,
+} from "@/schemas/shippingConfig";
 
 interface WebOrderDetailModalProps {
   isOpen: boolean;
@@ -47,12 +53,10 @@ export function WebOrderDetailModal({
   onOrderUpdated,
   onOpenPackingSlip,
 }: WebOrderDetailModalProps) {
-  if (!isOpen || !order) return null;
-
-  const [shippingStatus, setShippingStatus] = useState<WebOrderDTO["shippingStatus"]>(
-    order.shippingStatus
+  const [shippingStatus, setShippingStatus] = useState<ShippingStatusValue>(
+    order?.shippingStatus ?? "PENDIENTE"
   );
-  const [trackingCode, setTrackingCode] = useState(order.shippingTrackingCode || "");
+  const [trackingCode, setTrackingCode] = useState(order?.shippingTrackingCode || "");
   const [notes, setNotes] = useState("");
   const [notifyCustomer, setNotifyCustomer] = useState(true);
   const [isSubmitting, setIsSubmitting] = useState(false);
@@ -71,6 +75,58 @@ export function WebOrderDetailModal({
   const [feedback, setFeedback] = useState<{ type: "success" | "error"; message: string } | null>(
     null
   );
+
+  useEffect(() => {
+    if (!order) return;
+    setShippingStatus(order.shippingStatus);
+    setTrackingCode(order.shippingTrackingCode || "");
+    setNotes("");
+    setFeedback(null);
+    setIsCancelDialogOpen(false);
+    setIsRejectDialogOpen(false);
+  }, [order?.id, order?.shippingStatus, order?.shippingTrackingCode]);
+
+  if (!isOpen || !order) return null;
+
+  const methodType = resolveOrderShippingMethodType(order);
+  const isPickupOrder = methodType === "RETIRO";
+  const allowedNextStatuses = getAllowedShippingStatusTransitions(
+    order.shippingStatus,
+    methodType
+  );
+  const selectableStatuses: ShippingStatusValue[] = Array.from(
+    new Set([order.shippingStatus, ...allowedNextStatuses])
+  );
+  const isTerminalStatus =
+    order.shippingStatus === "ENTREGADO" ||
+    order.shippingStatus === "CANCELADO" ||
+    order.status === "CANCELADA";
+  const effectiveTrackingUrl =
+    order.shippingTrackingUrl || order.correoArgentinoTrackingUrl;
+  const previewTrackingUrl = buildTrackingUrl(
+    trackingCode,
+    order.trackingUrlTemplate
+  );
+  const isLegacyCorreoOrder =
+    !order.shippingMethodId &&
+    order.shippingMethod.startsWith("CORREO_ARGENTINO");
+
+  const getOptionLabel = (status: ShippingStatusValue): string => {
+    switch (status) {
+      case "PENDIENTE":
+        return "PENDIENTE — A la espera de armado";
+      case "EN_PREPARACION":
+        return "EN PREPARACIÓN — Armado y control en depósito/salón";
+      case "LISTO_RETIRO":
+        return `LISTO RETIRO — En mostrador ${order.storePickupInfo.storeAddress}`;
+      case "EN_CAMINO":
+        return "EN CAMINO — Despachado hacia domicilio";
+      case "ENTREGADO":
+        return "ENTREGADO — Pedido recibido por el cliente";
+      case "CANCELADO":
+        return "CANCELADO";
+    }
+  };
 
   const formattedDate = new Date(order.createdAt).toLocaleDateString("es-AR", {
     timeZone: "America/Argentina/Buenos_Aires",
@@ -101,7 +157,7 @@ export function WebOrderDetailModal({
       const res = await updateWebOrderShippingStatusAction({
         orderId: order.id,
         shippingStatus,
-        shippingTrackingCode: trackingCode.trim() || null,
+        shippingTrackingCode: isPickupOrder ? undefined : trackingCode.trim() || null,
         notifyCustomer,
         notes: notes.trim() || null,
       });
@@ -643,25 +699,38 @@ export function WebOrderDetailModal({
                   <span>Método y Destino de Envío</span>
                 </h4>
                 <span className="text-xs font-black px-2.5 py-0.5 rounded-full bg-slate-100 text-slate-800">
-                  {order.shippingMethodName?.trim() ||
-                    (order.shippingMethod === "RETIRO_LOCAL"
-                      ? "Retiro en Saavedra 241"
-                      : order.shippingMethod === "CADETERIA_FORMOSA"
-                      ? "Cadetería Formosa"
-                      : order.shippingMethod === "CORREO_ARGENTINO_SUCURSAL"
-                      ? "Correo Arg (Sucursal)"
-                      : "Correo Arg (Domicilio)")}
+                  {resolveShippingDisplayLabel({
+                    shippingMethod: order.shippingMethod,
+                    shippingMethodName: order.shippingMethodName,
+                  })}
                 </span>
               </div>
 
               <div className="space-y-2 text-xs">
                 <div className="flex items-start gap-1.5 text-slate-800">
                   <MapPin className="w-4 h-4 text-slate-400 shrink-0 mt-0.5" />
-                  <span>
-                    <strong>{order.shippingAddress || "Saavedra 241, Formosa Capital"}</strong>
-                    {order.shippingCity && `, ${order.shippingCity}`}
-                    {order.shippingPostalCode && ` (CP ${order.shippingPostalCode})`}
-                  </span>
+                  {isPickupOrder ? (
+                    <div className="space-y-0.5">
+                      <span className="block">
+                        <strong>
+                          {order.storePickupInfo.storeAddress}, {order.storePickupInfo.storeCity}
+                        </strong>{" "}
+                        (CP {order.storePickupInfo.storePostalCode})
+                      </span>
+                      <span className="text-[11px] text-slate-500 block">
+                        Horarios: {order.storePickupInfo.businessHours}
+                      </span>
+                    </div>
+                  ) : (
+                    <span>
+                      <strong>{order.shippingAddress || "Dirección no informada"}</strong>
+                      {order.shippingLocalityName || order.shippingCity
+                        ? `, ${order.shippingLocalityName || order.shippingCity}`
+                        : ""}
+                      {order.shippingProvinceName ? `, ${order.shippingProvinceName}` : ""}
+                      {order.shippingPostalCode && ` (CP ${order.shippingPostalCode})`}
+                    </span>
+                  )}
                 </div>
 
                 {order.shippingBranchName && (
@@ -681,16 +750,22 @@ export function WebOrderDetailModal({
 
                 {order.shippingTrackingCode && (
                   <div className="flex items-center justify-between pt-1 border-t border-slate-100">
-                    <span className="text-slate-500">Código Guía:</span>
-                    <a
-                      href={CORREO_ARGENTINO_TRACKING_URL}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="font-mono font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
-                    >
-                      <span>{order.shippingTrackingCode}</span>
-                      <ExternalLink className="w-3 h-3" />
-                    </a>
+                    <span className="text-slate-500">Código de seguimiento:</span>
+                    {effectiveTrackingUrl ? (
+                      <a
+                        href={effectiveTrackingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="font-mono font-bold text-indigo-600 hover:text-indigo-800 flex items-center gap-1"
+                      >
+                        <span>{order.shippingTrackingCode}</span>
+                        <ExternalLink className="w-3 h-3" />
+                      </a>
+                    ) : (
+                      <span className="font-mono font-bold text-slate-800">
+                        {order.shippingTrackingCode}
+                      </span>
+                    )}
                   </div>
                 )}
                 <div className="flex justify-between pt-1 border-t border-slate-100">
@@ -785,8 +860,8 @@ export function WebOrderDetailModal({
             </div>
           </div>
 
-          {/* Operaciones de Correo Argentino y Rótulo Postal (BE-RF25) */}
-          {(order.shippingMethod.startsWith("CORREO_ARGENTINO") || order.shippingTrackingCode) && (
+          {/* Operaciones de Correo Argentino y Rótulo Postal (legado hasta Slice 6) */}
+          {isLegacyCorreoOrder && (
             <div className="bg-gradient-to-br from-indigo-50/70 to-blue-50/40 p-5 rounded-2xl border border-indigo-200/80 shadow-2xs space-y-4">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-indigo-100 pb-3">
                 <div className="flex items-center gap-2.5">
@@ -887,30 +962,70 @@ export function WebOrderDetailModal({
                 </label>
                 <select
                   value={shippingStatus}
-                  onChange={(e) => setShippingStatus(e.target.value as any)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 bg-white"
+                  disabled={isTerminalStatus}
+                  onChange={(e) => setShippingStatus(e.target.value as ShippingStatusValue)}
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-semibold focus:outline-hidden focus:ring-2 focus:ring-emerald-500 bg-white disabled:bg-slate-100 disabled:text-slate-500"
                 >
-                  <option value="PENDIENTE">PENDIENTE — A la espera de armado</option>
-                  <option value="EN_PREPARACION">EN PREPARACIÓN — Picking en depósito/salón</option>
-                  <option value="LISTO_RETIRO">LISTO RETIRO — En mostrador Saavedra 241</option>
-                  <option value="EN_CAMINO">EN CAMINO — Cadetería o Correo Argentino</option>
-                  <option value="ENTREGADO">ENTREGADO — Paquete recibido por el cliente</option>
-                  <option value="CANCELADO">CANCELADO</option>
+                  {selectableStatuses.map((statusOption) => (
+                    <option key={statusOption} value={statusOption}>
+                      {getOptionLabel(statusOption)}
+                    </option>
+                  ))}
                 </select>
+                <p className="text-[11px] text-slate-500 mt-1">
+                  {isPickupOrder
+                    ? "Flujo de retiro: Pendiente → En preparación → Listo retiro → Entregado."
+                    : "Flujo a domicilio: Pendiente → En preparación → En camino → Entregado."}
+                </p>
               </div>
 
-              <div>
-                <label className="block text-xs font-bold text-slate-700 mb-1">
-                  Código de Guía (Correo Argentino / Remito)
-                </label>
-                <input
-                  type="text"
-                  placeholder="Ej: TN012345678AR"
-                  value={trackingCode}
-                  onChange={(e) => setTrackingCode(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono focus:outline-hidden focus:ring-2 focus:ring-emerald-500 uppercase"
-                />
-              </div>
+              {isPickupOrder ? (
+                <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200/80 text-xs space-y-1">
+                  <span className="font-bold text-emerald-900 block">
+                    Retiro en local (StoreSetting)
+                  </span>
+                  <p className="text-slate-800 font-medium">
+                    {order.storePickupInfo.storeAddress}, {order.storePickupInfo.storeCity} (CP{" "}
+                    {order.storePickupInfo.storePostalCode})
+                  </p>
+                  <p className="text-[11px] text-slate-600">
+                    {order.storePickupInfo.businessHours}
+                  </p>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-xs font-bold text-slate-700 mb-1">
+                    Código de seguimiento
+                  </label>
+                  <input
+                    type="text"
+                    placeholder="Ej: AB123456789AR"
+                    disabled={isTerminalStatus}
+                    value={trackingCode}
+                    onChange={(e) => setTrackingCode(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs font-mono focus:outline-hidden focus:ring-2 focus:ring-emerald-500 disabled:bg-slate-100"
+                  />
+                  {previewTrackingUrl ? (
+                    <p className="text-[11px] text-emerald-700 mt-1 truncate" title={previewTrackingUrl}>
+                      Enlace al cliente:{" "}
+                      <a
+                        href={previewTrackingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="underline font-semibold"
+                      >
+                        {previewTrackingUrl}
+                      </a>
+                    </p>
+                  ) : (
+                    <p className="text-[11px] text-slate-500 mt-1">
+                      {order.trackingUrlTemplate
+                        ? "Al cargar el código se armará automáticamente el enlace de seguimiento."
+                        : "Este método no tiene plantilla de URL: el cliente verá solo el código."}
+                    </p>
+                  )}
+                </div>
+              )}
 
               <div className="sm:col-span-2">
                 <label className="block text-xs font-bold text-slate-700 mb-1">
@@ -918,10 +1033,11 @@ export function WebOrderDetailModal({
                 </label>
                 <input
                   type="text"
-                  placeholder="Ej: Retira familiar con autorización / Dejado en cadetería turno mañana"
+                  disabled={isTerminalStatus}
+                  placeholder="Ej: Retira familiar con autorización / Despachado turno mañana"
                   value={notes}
                   onChange={(e) => setNotes(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-hidden focus:ring-2 focus:ring-emerald-500"
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 text-xs focus:outline-hidden focus:ring-2 focus:ring-emerald-500 disabled:bg-slate-100"
                 />
               </div>
 
@@ -929,6 +1045,7 @@ export function WebOrderDetailModal({
                 <label className="flex items-center gap-2 text-xs font-medium text-slate-700 cursor-pointer">
                   <input
                     type="checkbox"
+                    disabled={isTerminalStatus}
                     checked={notifyCustomer}
                     onChange={(e) => setNotifyCustomer(e.target.checked)}
                     className="w-4 h-4 rounded text-emerald-600 focus:ring-emerald-500"
@@ -940,7 +1057,7 @@ export function WebOrderDetailModal({
 
                 <button
                   type="button"
-                  disabled={isSubmitting}
+                  disabled={isSubmitting || isTerminalStatus}
                   onClick={handleSaveStatus}
                   className="flex items-center gap-2 px-5 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold shadow-xs transition-all disabled:opacity-50"
                 >

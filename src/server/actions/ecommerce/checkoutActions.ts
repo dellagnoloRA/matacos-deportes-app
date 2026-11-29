@@ -23,7 +23,11 @@ import { mpClient, Payment, isMercadoPagoConfigured } from "@/lib/mercadopago";
 import { listActiveInstallmentPlansService } from "@/server/services/installmentService";
 import { calculateInstallmentPlanAmounts } from "@/schemas/installment";
 import { sendOrderConfirmationEmail } from "@/lib/emailService";
-import { resolveEffectiveVariantPricing } from "@/server/services/shippingConfigService";
+import {
+  readStorePickupInfo,
+  resolveEffectiveVariantPricing,
+} from "@/server/services/shippingConfigService";
+import { buildTrackingUrl } from "@/schemas/shippingConfig";
 import {
   createGuestOrderService,
   type CreateGuestOrderResult,
@@ -1436,34 +1440,47 @@ export async function processWebOrderPayment(
 /**
  * Consulta de detalle de orden web (para página de confirmación /pedido/[id])
  */
-export async function getWebOrderById(orderIdOrCode: string) {
+export async function getWebOrderById(
+  orderIdOrCode: string,
+  options?: { tx?: Prisma.TransactionClient }
+) {
   try {
     const cleanId = orderIdOrCode.trim();
     if (!cleanId) {
       return { success: false, error: "Identificador de orden requerido" };
     }
 
-    const sale = await prisma.sale.findFirst({
-      where: {
-        channel: "WEB",
-        OR: [{ id: cleanId }, { invoiceNumber: cleanId }],
-      },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: {
-                  include: {
-                    images: true,
+    const db = options?.tx ?? prisma;
+
+    const [sale, storePickupInfo] = await Promise.all([
+      db.sale.findFirst({
+        where: {
+          channel: "WEB",
+          OR: [{ id: cleanId }, { invoiceNumber: cleanId }],
+        },
+        include: {
+          items: {
+            include: {
+              variant: {
+                include: {
+                  product: {
+                    include: {
+                      images: true,
+                    },
                   },
                 },
               },
             },
           },
+          shippingMethodRef: {
+            select: {
+              trackingUrlTemplate: true,
+            },
+          },
         },
-      },
-    });
+      }),
+      readStorePickupInfo(db),
+    ]);
 
     if (!sale) {
       return { success: false, error: "Orden web no encontrada" };
@@ -1508,12 +1525,18 @@ export async function getWebOrderById(orderIdOrCode: string) {
       };
     });
 
+    const shippingTrackingUrl = buildTrackingUrl(
+      sale.shippingTrackingCode,
+      sale.shippingMethodRef?.trackingUrlTemplate
+    );
+
     return {
       success: true,
       data: serialize({
         id: sale.id,
         orderCode,
         status: sale.status,
+        shippingStatus: sale.shippingStatus,
         notes: sale.notes || "",
         createdAt: createdAtDate.toISOString(),
         expiresAt: expiresAtDate.toISOString(),
@@ -1525,6 +1548,11 @@ export async function getWebOrderById(orderIdOrCode: string) {
         shippingMethod: sale.shippingMethod || "RETIRO_LOCAL",
         shippingMethodName: sale.shippingMethodName ?? null,
         shippingMethodType: sale.shippingMethodType ?? null,
+        shippingTrackingCode: sale.shippingTrackingCode ?? null,
+        shippingTrackingUrl,
+        shippingProvinceName: sale.shippingProvinceName ?? null,
+        shippingLocalityName: sale.shippingLocalityName ?? null,
+        storePickupInfo,
         shippingCost: Number(sale.shippingCost || 0),
         shippingAddress: sale.shippingAddress,
         shippingCity: sale.shippingCity,

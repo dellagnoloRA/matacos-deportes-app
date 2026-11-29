@@ -729,3 +729,220 @@ export function classifyAnalyticsLogisticsBucket(sale: {
   }
   return "retiro";
 }
+
+// =========================================================================
+// SEGUIMIENTO MANUAL, PLANTILLAS DE URL Y TRANSICIONES LOGÍSTICAS (RF-19 S11)
+// =========================================================================
+
+export type ShippingStatusValue =
+  | "PENDIENTE"
+  | "EN_PREPARACION"
+  | "LISTO_RETIRO"
+  | "EN_CAMINO"
+  | "ENTREGADO"
+  | "CANCELADO";
+
+export type SaleStatusValue =
+  | "PENDIENTE_PAGO"
+  | "PENDIENTE_VERIFICACION"
+  | "COMPLETADA"
+  | "CANCELADA";
+
+export const DEFAULT_STORE_PICKUP_INFO: StorePickupInfo = {
+  storeAddress: "Saavedra 241",
+  storeCity: "Formosa Capital",
+  storePostalCode: "3600",
+  businessHours: "Lunes a Sábado de 08:30 a 12:30 y de 16:30 a 20:30 hs",
+};
+
+/**
+ * Construye la URL de seguimiento reemplazando `{codigo}` con el código
+ * codificado mediante `encodeURIComponent` (RF-19 S11).
+ * Si no hay código o el método no define una plantilla válida, devuelve `null`.
+ */
+export function buildTrackingUrl(
+  trackingCode: string | null | undefined,
+  trackingUrlTemplate: string | null | undefined
+): string | null {
+  const cleanCode = trackingCode?.trim();
+  const cleanTemplate = trackingUrlTemplate?.trim();
+
+  if (!cleanCode || !cleanTemplate || !cleanTemplate.includes("{codigo}")) {
+    return null;
+  }
+
+  const candidateUrl = cleanTemplate.replaceAll(
+    "{codigo}",
+    encodeURIComponent(cleanCode)
+  );
+
+  try {
+    const parsed = new URL(candidateUrl);
+    if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+      return null;
+    }
+    return candidateUrl;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Resuelve el tipo de envío efectivo (`RETIRO` vs `DOMICILIO`) priorizando el
+ * snapshot RF-19 (`shippingMethodType`) y preservando compatibilidad con órdenes históricas.
+ */
+export function resolveOrderShippingMethodType(order: {
+  shippingMethodType?: string | null;
+  shippingMethod?: string | null;
+}): ShippingMethodTypeValue {
+  if (order.shippingMethodType === "RETIRO" || order.shippingMethodType === "DOMICILIO") {
+    return order.shippingMethodType;
+  }
+
+  const legacy = (order.shippingMethod || "").trim().toUpperCase();
+  if (!legacy || legacy === "RETIRO_LOCAL" || legacy === "PICKUP_STORE") {
+    return "RETIRO";
+  }
+
+  return "DOMICILIO";
+}
+
+/**
+ * Devuelve las transiciones válidas (excluyendo el estado actual) según el estado
+ * logístico actual y el tipo de envío (RF-19 regla 11 y criterio 11b).
+ * - RETIRO: PENDIENTE -> EN_PREPARACION -> LISTO_RETIRO -> ENTREGADO (o CANCELADO)
+ * - DOMICILIO: PENDIENTE -> EN_PREPARACION -> EN_CAMINO -> ENTREGADO (o CANCELADO)
+ */
+export function getAllowedShippingStatusTransitions(
+  currentStatus: ShippingStatusValue,
+  methodType: ShippingMethodTypeValue
+): ShippingStatusValue[] {
+  if (currentStatus === "ENTREGADO" || currentStatus === "CANCELADO") {
+    return [];
+  }
+
+  if (methodType === "RETIRO") {
+    switch (currentStatus) {
+      case "PENDIENTE":
+        return ["EN_PREPARACION", "CANCELADO"];
+      case "EN_PREPARACION":
+        return ["LISTO_RETIRO", "CANCELADO"];
+      case "LISTO_RETIRO":
+        return ["ENTREGADO", "CANCELADO"];
+      case "EN_CAMINO":
+        return ["ENTREGADO", "CANCELADO"];
+    }
+  }
+
+  switch (currentStatus) {
+    case "PENDIENTE":
+      return ["EN_PREPARACION", "CANCELADO"];
+    case "EN_PREPARACION":
+      return ["EN_CAMINO", "CANCELADO"];
+    case "EN_CAMINO":
+      return ["ENTREGADO", "CANCELADO"];
+    case "LISTO_RETIRO":
+      return ["ENTREGADO", "CANCELADO"];
+  }
+}
+
+export type ShippingStatusTransitionResult =
+  | { valid: true }
+  | { valid: false; error: string };
+
+/**
+ * Valida una transición manual de `ShippingStatus` en servidor y UI.
+ * Rechaza combinaciones incompatibles con el tipo de método, saltos, retrocesos,
+ * cambios sobre órdenes terminales y avances en órdenes sin pago confirmado.
+ */
+export function validateShippingStatusTransition(params: {
+  currentStatus: ShippingStatusValue;
+  nextStatus: ShippingStatusValue;
+  methodType: ShippingMethodTypeValue;
+  saleStatus?: SaleStatusValue;
+}): ShippingStatusTransitionResult {
+  const { currentStatus, nextStatus, methodType, saleStatus } = params;
+
+  if (methodType === "RETIRO" && nextStatus === "EN_CAMINO") {
+    return {
+      valid: false,
+      error: 'El estado "En camino" solo aplica a métodos de envío a domicilio.',
+    };
+  }
+
+  if (methodType === "DOMICILIO" && nextStatus === "LISTO_RETIRO") {
+    return {
+      valid: false,
+      error: 'El estado "Listo para retiro" solo aplica a pedidos de retiro en local.',
+    };
+  }
+
+  if (currentStatus === "CANCELADO" || saleStatus === "CANCELADA") {
+    return {
+      valid: false,
+      error: "No se puede modificar el estado logístico de un pedido cancelado.",
+    };
+  }
+
+  if (currentStatus === "ENTREGADO") {
+    return {
+      valid: false,
+      error: "El pedido ya fue entregado y no admite cambios de estado.",
+    };
+  }
+
+  if (
+    saleStatus &&
+    saleStatus !== "COMPLETADA" &&
+    nextStatus !== "PENDIENTE" &&
+    nextStatus !== "CANCELADO"
+  ) {
+    return {
+      valid: false,
+      error:
+        "No se puede avanzar el estado de despacho de una orden sin haber verificado y aprobado su pago previamente.",
+    };
+  }
+
+  if (nextStatus === currentStatus) {
+    return { valid: true };
+  }
+
+  const allowedNext = getAllowedShippingStatusTransitions(currentStatus, methodType);
+  if (!allowedNext.includes(nextStatus)) {
+    return {
+      valid: false,
+      error: `Transición logística inválida: no se puede pasar de ${currentStatus} a ${nextStatus}.`,
+    };
+  }
+
+  return { valid: true };
+}
+
+/**
+ * Etiqueta legible del estado logístico usando dirección de `StoreSetting` para retiro.
+ */
+export function getShippingStatusLabel(
+  status: ShippingStatusValue,
+  storePickupInfo?: StorePickupInfo | null
+): string {
+  const storeAddress =
+    storePickupInfo?.storeAddress || DEFAULT_STORE_PICKUP_INFO.storeAddress;
+  const storeCity =
+    storePickupInfo?.storeCity || DEFAULT_STORE_PICKUP_INFO.storeCity;
+
+  switch (status) {
+    case "PENDIENTE":
+      return "Pendiente de preparación";
+    case "EN_PREPARACION":
+      return "En preparación";
+    case "LISTO_RETIRO":
+      return `Listo para retirar en ${storeAddress}, ${storeCity}`;
+    case "EN_CAMINO":
+      return "Despachado / En camino";
+    case "ENTREGADO":
+      return "Entregado";
+    case "CANCELADO":
+      return "Cancelado";
+  }
+}

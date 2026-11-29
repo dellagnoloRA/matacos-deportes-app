@@ -20,6 +20,15 @@ import {
   type CancelWebOrderInput,
   calculateVirtualPackage,
 } from "@/schemas/shipping";
+import {
+  buildTrackingUrl,
+  DEFAULT_STORE_PICKUP_INFO,
+  resolveOrderShippingMethodType,
+  resolveShippingDisplayLabel,
+  validateShippingStatusTransition,
+  type StorePickupInfo,
+} from "@/schemas/shippingConfig";
+import { readStorePickupInfo } from "@/server/services/shippingConfigService";
 import { correoArgentinoService } from "@/server/services/correoArgentinoService";
 import { revalidatePath } from "next/cache";
 import { Prisma, SaleStatus, ShippingStatus } from "@prisma/client";
@@ -59,12 +68,16 @@ export interface WebOrderDTO {
   status: SaleStatus;
   shippingStatus: ShippingStatus;
   shippingMethod: string;
+  shippingMethodId: string | null;
   shippingMethodName: string | null;
   shippingMethodType: string | null;
   shippingFreeApplied: boolean | null;
   shippingProvinceName: string | null;
   shippingLocalityName: string | null;
   shippingTrackingCode: string | null;
+  shippingTrackingUrl: string | null;
+  trackingUrlTemplate: string | null;
+  storePickupInfo: StorePickupInfo;
   shippingBranchCode: string | null;
   shippingBranchName: string | null;
   shippingCost: number;
@@ -115,39 +128,52 @@ export interface WebOrdersResponse {
   error?: string;
 }
 
+const WEB_ORDER_INCLUDE = {
+  items: {
+    include: {
+      variant: {
+        include: {
+          product: {
+            select: {
+              id: true,
+              name: true,
+              imageUrl: true,
+              brand: { select: { name: true } },
+              category: { select: { name: true } },
+            },
+          },
+        },
+      },
+    },
+  },
+  payments: true,
+  customer: {
+    select: {
+      id: true,
+      name: true,
+      email: true,
+      phone: true,
+      dni: true,
+    },
+  },
+  shippingMethodRef: {
+    select: {
+      id: true,
+      name: true,
+      type: true,
+      trackingUrlTemplate: true,
+    },
+  },
+} satisfies Prisma.SaleInclude;
+
 type SaleWithRelations = Prisma.SaleGetPayload<{
-  include: {
-    items: {
-      include: {
-        variant: {
-          include: {
-            product: {
-              select: {
-                id: true;
-                name: true;
-                imageUrl: true;
-                brand: { select: { name: true } };
-                category: { select: { name: true } };
-              };
-            };
-          };
-        };
-      };
-    };
-    payments: true;
-    customer: {
-      select: {
-        id: true;
-        name: true;
-        email: true;
-        phone: true;
-        dni: true;
-      };
-    };
-  };
+  include: typeof WEB_ORDER_INCLUDE;
 }>;
 
-function mapSaleToWebOrderDTO(sale: SaleWithRelations): WebOrderDTO {
+function mapSaleToWebOrderDTO(
+  sale: SaleWithRelations,
+  storePickupInfo: StorePickupInfo = DEFAULT_STORE_PICKUP_INFO
+): WebOrderDTO {
   const orderCode =
     sale.invoiceNumber || sale.ticketCode || `WEB-${sale.id.slice(0, 8).toUpperCase()}`;
 
@@ -200,9 +226,18 @@ function mapSaleToWebOrderDTO(sale: SaleWithRelations): WebOrderDTO {
       })
     : null;
 
-  const correoArgentinoTrackingUrl = sale.shippingTrackingCode
-    ? `${CORREO_ARGENTINO_TRACKING_URL}`
-    : null;
+  const trackingUrlTemplate = sale.shippingMethodRef?.trackingUrlTemplate ?? null;
+  const shippingTrackingUrl = buildTrackingUrl(
+    sale.shippingTrackingCode,
+    trackingUrlTemplate
+  );
+  const isLegacyCorreoOrder =
+    !sale.shippingMethodId &&
+    Boolean(sale.shippingMethod?.startsWith("CORREO_ARGENTINO"));
+  const correoArgentinoTrackingUrl =
+    isLegacyCorreoOrder && sale.shippingTrackingCode
+      ? CORREO_ARGENTINO_TRACKING_URL
+      : null;
 
   return {
     id: sale.id,
@@ -211,14 +246,18 @@ function mapSaleToWebOrderDTO(sale: SaleWithRelations): WebOrderDTO {
     status: sale.status,
     shippingStatus: sale.shippingStatus,
     shippingMethod: sale.shippingMethod || "RETIRO_LOCAL",
+    shippingMethodId: sale.shippingMethodId ?? null,
     shippingMethodName: sale.shippingMethodName ?? null,
     shippingMethodType: sale.shippingMethodType ?? null,
     shippingFreeApplied: sale.shippingFreeApplied ?? null,
     shippingProvinceName: sale.shippingProvinceName ?? null,
     shippingLocalityName: sale.shippingLocalityName ?? null,
     shippingTrackingCode: sale.shippingTrackingCode,
-    shippingBranchCode: (sale as any).shippingBranchCode ?? null,
-    shippingBranchName: (sale as any).shippingBranchName ?? null,
+    shippingTrackingUrl,
+    trackingUrlTemplate,
+    storePickupInfo,
+    shippingBranchCode: sale.shippingBranchCode ?? null,
+    shippingBranchName: sale.shippingBranchName ?? null,
     shippingCost: shippingCostNum,
     shippingAddress: sale.shippingAddress,
     shippingCity: sale.shippingCity,
@@ -364,39 +403,12 @@ export async function getWebOrdersAction(
         orderBy: { createdAt: "desc" },
         skip: (filters.page - 1) * filters.limit,
         take: filters.limit,
-        include: {
-          items: {
-            include: {
-              variant: {
-                include: {
-                  product: {
-                    select: {
-                      id: true,
-                      name: true,
-                      imageUrl: true,
-                      brand: { select: { name: true } },
-                      category: { select: { name: true } },
-                    },
-                  },
-                },
-              },
-            },
-          },
-          payments: true,
-          customer: {
-            select: {
-              id: true,
-              name: true,
-              email: true,
-              phone: true,
-              dni: true,
-            },
-          },
-        },
+        include: WEB_ORDER_INCLUDE,
       }),
     ]);
 
-    const orders = sales.map(mapSaleToWebOrderDTO);
+    const storePickupInfo = await readStorePickupInfo(prisma);
+    const orders = sales.map((sale) => mapSaleToWebOrderDTO(sale, storePickupInfo));
 
     return {
       success: true,
@@ -448,45 +460,23 @@ export async function getWebOrdersAction(
  * Consulta el detalle completo de una orden web específica por ID.
  */
 export async function getWebOrderDetailAction(
-  orderId: string
+  orderId: string,
+  options?: { tx?: Prisma.TransactionClient }
 ): Promise<{ success: boolean; data?: WebOrderDTO; error?: string }> {
   try {
     if (!orderId || !orderId.trim()) {
       return { success: false, error: "ID de orden requerido" };
     }
 
-    const sale = await prisma.sale.findUnique({
-      where: { id: orderId.trim() },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: {
-                  select: {
-                    id: true,
-                    name: true,
-                    imageUrl: true,
-                    brand: { select: { name: true } },
-                    category: { select: { name: true } },
-                  },
-                },
-              },
-            },
-          },
-        },
-        payments: true,
-        customer: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            phone: true,
-            dni: true,
-          },
-        },
-      },
-    });
+    const db = options?.tx ?? prisma;
+
+    const [sale, storePickupInfo] = await Promise.all([
+      db.sale.findUnique({
+        where: { id: orderId.trim() },
+        include: WEB_ORDER_INCLUDE,
+      }),
+      readStorePickupInfo(db),
+    ]);
 
     if (!sale || sale.channel !== "WEB") {
       return { success: false, error: "Orden web no encontrada" };
@@ -494,7 +484,7 @@ export async function getWebOrderDetailAction(
 
     return {
       success: true,
-      data: mapSaleToWebOrderDTO(sale),
+      data: mapSaleToWebOrderDTO(sale, storePickupInfo),
     };
   } catch (error) {
     console.error("Error en getWebOrderDetailAction:", error);
@@ -506,11 +496,13 @@ export async function getWebOrderDetailAction(
 }
 
 /**
- * Actualiza el estado logístico de un pedido web (EN_PREPARACION, LISTO_RETIRO, EN_CAMINO, ENTREGADO),
- * asocia el código de seguimiento de Correo Argentino y dispara la notificación por email al cliente.
+ * Actualiza el estado logístico de un pedido web (PENDIENTE, EN_PREPARACION, LISTO_RETIRO,
+ * EN_CAMINO, ENTREGADO, CANCELADO) validando transiciones según el tipo de método (`RETIRO` vs `DOMICILIO`),
+ * guarda el código de seguimiento manual y dispara la notificación por email con link desde `trackingUrlTemplate`.
  */
 export async function updateWebOrderShippingStatusAction(
-  input: UpdateWebOrderShippingInput
+  input: UpdateWebOrderShippingInput,
+  options?: { tx?: Prisma.TransactionClient }
 ): Promise<{
   success: boolean;
   data?: WebOrderDTO;
@@ -527,8 +519,9 @@ export async function updateWebOrderShippingStatusAction(
     }
 
     const { orderId, shippingStatus, shippingTrackingCode, notifyCustomer, notes } = parsed.data;
+    const db = options?.tx ?? prisma;
 
-    const existingSale = await prisma.sale.findUnique({
+    const existingSale = await db.sale.findUnique({
       where: { id: orderId },
       select: {
         id: true,
@@ -536,6 +529,10 @@ export async function updateWebOrderShippingStatusAction(
         status: true,
         shippingStatus: true,
         shippingMethod: true,
+        shippingMethodId: true,
+        shippingMethodName: true,
+        shippingMethodType: true,
+        shippingTrackingCode: true,
         customerEmail: true,
         customerName: true,
         invoiceNumber: true,
@@ -548,59 +545,59 @@ export async function updateWebOrderShippingStatusAction(
       return { success: false, error: "Orden no encontrada" };
     }
 
-    const trackingTrimmed = shippingTrackingCode ? shippingTrackingCode.trim() : null;
+    const methodType = resolveOrderShippingMethodType({
+      shippingMethodType: existingSale.shippingMethodType,
+      shippingMethod: existingSale.shippingMethod,
+    });
+
+    const transition = validateShippingStatusTransition({
+      currentStatus: existingSale.shippingStatus,
+      nextStatus: shippingStatus,
+      methodType,
+      saleStatus: existingSale.status,
+    });
+
+    if (!transition.valid) {
+      return { success: false, error: transition.error };
+    }
+
+    const storePickupInfo = await readStorePickupInfo(db);
+
+    const hasExplicitTrackingCode = input.shippingTrackingCode !== undefined;
+    const effectiveTrackingCode = hasExplicitTrackingCode
+      ? shippingTrackingCode && shippingTrackingCode.trim().length > 0
+        ? shippingTrackingCode.trim()
+        : null
+      : existingSale.shippingTrackingCode;
+
+    const methodLabel = resolveShippingDisplayLabel({
+      shippingMethod: existingSale.shippingMethod,
+      shippingMethodName: existingSale.shippingMethodName,
+    });
 
     let auditNote = "";
     if (notes && notes.trim().length > 0) {
       auditNote = `\n[NOTA LOGÍSTICA]: ${notes.trim()}`;
     }
     if (shippingStatus === "LISTO_RETIRO" && existingSale.shippingStatus !== "LISTO_RETIRO") {
-      auditNote += `\n[SALÓN]: Pedido listo para retiro en Saavedra 241`;
-    } else if (shippingStatus === "EN_CAMINO" && trackingTrimmed) {
-      auditNote += `\n[LOGÍSTICA]: Despachado por Correo Argentino (Guía: ${trackingTrimmed})`;
+      auditNote += `\n[SALÓN]: Pedido listo para retiro en ${storePickupInfo.storeAddress}`;
+    } else if (shippingStatus === "EN_CAMINO" && effectiveTrackingCode) {
+      auditNote += `\n[LOGÍSTICA]: Despachado (${methodLabel} — Seguimiento: ${effectiveTrackingCode})`;
     }
 
     const newNotes = existingSale.notes ? `${existingSale.notes}${auditNote}` : auditNote.trim();
 
-    const updatedSale = await prisma.sale.update({
+    const updatedSale = await db.sale.update({
       where: { id: orderId },
       data: {
         shippingStatus: shippingStatus as ShippingStatus,
-        shippingTrackingCode: trackingTrimmed,
+        shippingTrackingCode: effectiveTrackingCode,
         notes: newNotes || undefined,
       },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: {
-                  select: {
-                    id: true,
-                    name: true,
-                    imageUrl: true,
-                    brand: { select: { name: true } },
-                    category: { select: { name: true } },
-                  },
-                },
-              },
-            },
-          },
-        },
-        payments: true,
-        customer: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            phone: true,
-            dni: true,
-          },
-        },
-      },
+      include: WEB_ORDER_INCLUDE,
     });
 
-    const dto = mapSaleToWebOrderDTO(updatedSale);
+    const dto = mapSaleToWebOrderDTO(updatedSale, storePickupInfo);
 
     let emailDispatched = false;
     if (notifyCustomer && updatedSale.customerEmail) {
@@ -609,10 +606,13 @@ export async function updateWebOrderShippingStatusAction(
           to: updatedSale.customerEmail,
           customerName: updatedSale.customerName || "Cliente",
           orderCode: dto.orderCode,
-          shippingStatus: shippingStatus as any,
+          shippingStatus,
           shippingMethod: updatedSale.shippingMethod || "RETIRO_LOCAL",
           shippingMethodName: updatedSale.shippingMethodName ?? null,
+          shippingMethodType: methodType,
           shippingTrackingCode: updatedSale.shippingTrackingCode,
+          shippingTrackingUrl: dto.shippingTrackingUrl,
+          storePickupInfo,
         });
         emailDispatched = emailRes.sent;
       } catch (emailErr) {
@@ -623,6 +623,7 @@ export async function updateWebOrderShippingStatusAction(
     try {
       revalidatePath("/dashboard");
       revalidatePath("/seguimiento");
+      revalidatePath(`/pedido/${orderId}`);
     } catch {}
 
     return {
@@ -753,38 +754,11 @@ export async function generateShippingLabelAction({
         shippingStatus: "EN_CAMINO",
         notes: newNotes,
       },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: {
-                  select: {
-                    id: true,
-                    name: true,
-                    imageUrl: true,
-                    brand: { select: { name: true } },
-                    category: { select: { name: true } },
-                  },
-                },
-              },
-            },
-          },
-        },
-        payments: true,
-        customer: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            phone: true,
-            dni: true,
-          },
-        },
-      },
+      include: WEB_ORDER_INCLUDE,
     });
 
-    const dto = mapSaleToWebOrderDTO(updatedSale as any);
+    const storePickupInfo = await readStorePickupInfo(prisma);
+    const dto = mapSaleToWebOrderDTO(updatedSale, storePickupInfo);
 
     let emailDispatched = false;
     if (updatedSale.customerEmail) {
@@ -795,7 +769,11 @@ export async function generateShippingLabelAction({
           orderCode: dto.orderCode,
           shippingStatus: "EN_CAMINO",
           shippingMethod: updatedSale.shippingMethod || "CORREO_ARGENTINO",
+          shippingMethodName: updatedSale.shippingMethodName ?? null,
+          shippingMethodType: resolveOrderShippingMethodType(updatedSale),
           shippingTrackingCode: importRes.trackingNumber,
+          shippingTrackingUrl: dto.shippingTrackingUrl,
+          storePickupInfo,
         });
         emailDispatched = emailRes.sent;
       } catch (err) {
@@ -846,26 +824,13 @@ export async function setOrderTrackingInfoAction(
 
     const existingSale = await prisma.sale.findUnique({
       where: { id: orderId },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: {
-                  select: {
-                    id: true,
-                    name: true,
-                    imageUrl: true,
-                    brand: { select: { name: true } },
-                    category: { select: { name: true } },
-                  },
-                },
-              },
-            },
-          },
-        },
-        payments: true,
-        customer: true,
+      select: {
+        id: true,
+        status: true,
+        shippingStatus: true,
+        shippingMethod: true,
+        shippingMethodType: true,
+        notes: true,
       },
     });
 
@@ -873,40 +838,34 @@ export async function setOrderTrackingInfoAction(
       return { success: false, error: "Orden no encontrada" };
     }
 
+    const methodType = resolveOrderShippingMethodType(existingSale);
+    const transition = validateShippingStatusTransition({
+      currentStatus: existingSale.shippingStatus,
+      nextStatus: "EN_CAMINO",
+      methodType,
+      saleStatus: existingSale.status,
+    });
+    if (!transition.valid) {
+      return { success: false, error: transition.error };
+    }
+
     const auditNote = `\n[TRANSPORTE]: Guía ${trackingNumber} asignada (${courierName})`;
     const updatedNotes = existingSale.notes ? `${existingSale.notes}${auditNote}` : auditNote.trim();
 
-    const updatedSale = await prisma.sale.update({
-      where: { id: orderId },
-      data: {
-        shippingTrackingCode: trackingNumber,
-        shippingStatus: "EN_CAMINO",
-        notes: updatedNotes,
-      },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: {
-                  select: {
-                    id: true,
-                    name: true,
-                    imageUrl: true,
-                    brand: { select: { name: true } },
-                    category: { select: { name: true } },
-                  },
-                },
-              },
-            },
-          },
+    const [updatedSale, storePickupInfo] = await Promise.all([
+      prisma.sale.update({
+        where: { id: orderId },
+        data: {
+          shippingTrackingCode: trackingNumber,
+          shippingStatus: "EN_CAMINO",
+          notes: updatedNotes,
         },
-        payments: true,
-        customer: true,
-      },
-    });
+        include: WEB_ORDER_INCLUDE,
+      }),
+      readStorePickupInfo(prisma),
+    ]);
 
-    const dto = mapSaleToWebOrderDTO(updatedSale as any);
+    const dto = mapSaleToWebOrderDTO(updatedSale, storePickupInfo);
 
     if (notifyCustomer && updatedSale.customerEmail) {
       try {
@@ -917,7 +876,10 @@ export async function setOrderTrackingInfoAction(
           shippingStatus: "EN_CAMINO",
           shippingMethod: updatedSale.shippingMethod || courierName,
           shippingMethodName: updatedSale.shippingMethodName ?? null,
+          shippingMethodType: methodType,
           shippingTrackingCode: trackingNumber,
+          shippingTrackingUrl: dto.shippingTrackingUrl,
+          storePickupInfo,
         });
       } catch (err) {
         console.error("Error al despachar email en setOrderTrackingInfoAction:", err);
@@ -1055,30 +1017,13 @@ export async function cancelWebOrderAction(
       await prisma.$transaction(executeCancel);
     }
 
-    const updatedSale = await db.sale.findUnique({
-      where: { id: sale.id },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: {
-                  select: {
-                    id: true,
-                    name: true,
-                    imageUrl: true,
-                    brand: { select: { name: true } },
-                    category: { select: { name: true } },
-                  },
-                },
-              },
-            },
-          },
-        },
-        payments: true,
-        customer: true,
-      },
-    });
+    const [updatedSale, storePickupInfo] = await Promise.all([
+      db.sale.findUnique({
+        where: { id: sale.id },
+        include: WEB_ORDER_INCLUDE,
+      }),
+      readStorePickupInfo(db),
+    ]);
 
     try {
       revalidatePath("/admin");
@@ -1088,7 +1033,7 @@ export async function cancelWebOrderAction(
 
     return {
       success: true,
-      data: updatedSale ? mapSaleToWebOrderDTO(updatedSale as any) : undefined,
+      data: updatedSale ? mapSaleToWebOrderDTO(updatedSale, storePickupInfo) : undefined,
     };
   } catch (error) {
     console.error("Error en cancelWebOrderAction:", error);
@@ -1143,38 +1088,13 @@ export async function verifyWebOrderTransferPaymentAction(input: {
       return { success: false, error: result.error || "No se pudo verificar la transferencia" };
     }
 
-    const updatedSale = await prisma.sale.findUnique({
-      where: { id: input.orderId },
-      include: {
-        items: {
-          include: {
-            variant: {
-              include: {
-                product: {
-                  select: {
-                    id: true,
-                    name: true,
-                    imageUrl: true,
-                    brand: { select: { name: true } },
-                    category: { select: { name: true } },
-                  },
-                },
-              },
-            },
-          },
-        },
-        payments: true,
-        customer: {
-          select: {
-            id: true,
-            name: true,
-            email: true,
-            phone: true,
-            dni: true,
-          },
-        },
-      },
-    });
+    const [updatedSale, storePickupInfo] = await Promise.all([
+      prisma.sale.findUnique({
+        where: { id: input.orderId },
+        include: WEB_ORDER_INCLUDE,
+      }),
+      readStorePickupInfo(prisma),
+    ]);
 
     try {
       revalidatePath("/admin");
@@ -1184,7 +1104,7 @@ export async function verifyWebOrderTransferPaymentAction(input: {
 
     return {
       success: true,
-      data: updatedSale ? mapSaleToWebOrderDTO(updatedSale) : undefined,
+      data: updatedSale ? mapSaleToWebOrderDTO(updatedSale, storePickupInfo) : undefined,
       message: result.message,
     };
   } catch (error) {

@@ -23,6 +23,7 @@ import {
   FileUp,
   ShieldCheck,
   RefreshCw,
+  ExternalLink,
 } from "lucide-react";
 import { formatCurrency } from "@/lib/utils";
 import { EcommerceHeader } from "@/components/ecommerce/EcommerceHeader";
@@ -30,12 +31,21 @@ import { EcommerceFooter } from "@/components/ecommerce/EcommerceFooter";
 import { cancelGuestOrder } from "@/server/actions/ecommerce/checkoutActions";
 import { submitTransferProof } from "@/server/actions/ecommerce/bankTransferActions";
 import { useCartStore } from "@/store/cartStore";
+import {
+  DEFAULT_STORE_PICKUP_INFO,
+  getShippingStatusLabel,
+  resolveOrderShippingMethodType,
+  resolveShippingDisplayLabel,
+  type ShippingStatusValue,
+  type StorePickupInfo,
+} from "@/schemas/shippingConfig";
 
 interface OrderDetailViewProps {
   order: {
     id: string;
     orderCode: string;
     status: string;
+    shippingStatus?: ShippingStatusValue;
     notes?: string | null;
     createdAt: string;
     expiresAt: string;
@@ -47,6 +57,11 @@ interface OrderDetailViewProps {
     shippingMethod: string;
     shippingMethodName?: string | null;
     shippingMethodType?: string | null;
+    shippingTrackingCode?: string | null;
+    shippingTrackingUrl?: string | null;
+    shippingProvinceName?: string | null;
+    shippingLocalityName?: string | null;
+    storePickupInfo?: StorePickupInfo;
     shippingCost: number;
     shippingAddress: string | null;
     shippingCity: string | null;
@@ -242,6 +257,16 @@ export function OrderDetailView({ order, simulatedSuccess = false }: OrderDetail
         return method;
     }
   };
+
+  const storePickupInfo = order.storePickupInfo ?? DEFAULT_STORE_PICKUP_INFO;
+  const isPickupOrder = resolveOrderShippingMethodType(order) === "RETIRO";
+  const shippingStatusLabel = order.shippingStatus
+    ? getShippingStatusLabel(order.shippingStatus, storePickupInfo)
+    : null;
+  const shippingDisplayLabel = resolveShippingDisplayLabel({
+    shippingMethod: order.shippingMethod,
+    shippingMethodName: order.shippingMethodName,
+  });
 
   const isPending = currentStatus === "PENDIENTE_PAGO" && !simulatedSuccess;
   const isVerification = currentStatus === "PENDIENTE_VERIFICACION" || proofUploaded;
@@ -642,15 +667,72 @@ export function OrderDetailView({ order, simulatedSuccess = false }: OrderDetail
                 </div>
               )}
 
-              {/* Destino de Envío */}
-              <div className="pt-4 border-t border-slate-100 flex items-start gap-2.5 text-xs text-slate-600">
-                <Truck className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
-                <span>
-                  <strong>Destino:</strong>{" "}
-                  {order.shippingAddress
-                    ? `${order.shippingAddress}, ${order.shippingCity || "Formosa"} (CP ${order.shippingPostalCode || "3600"})`
-                    : "Retiro en local Saavedra 241, Formosa Capital"}
-                </span>
+              {/* Destino y Seguimiento de Envío */}
+              <div className="pt-4 border-t border-slate-100 space-y-3 text-xs text-slate-600">
+                <div className="flex items-start gap-2.5">
+                  {isPickupOrder ? (
+                    <MapPin className="w-4 h-4 text-[#00A811] shrink-0 mt-0.5" />
+                  ) : (
+                    <Truck className="w-4 h-4 text-slate-500 shrink-0 mt-0.5" />
+                  )}
+                  <div className="space-y-1">
+                    {shippingStatusLabel && (
+                      <p className="font-bold text-slate-900">
+                        Estado logístico: {shippingStatusLabel}
+                      </p>
+                    )}
+                    {isPickupOrder ? (
+                      <>
+                        <p>
+                          <strong>Retiro en local:</strong>{" "}
+                          {storePickupInfo.storeAddress}, {storePickupInfo.storeCity} (CP{" "}
+                          {storePickupInfo.storePostalCode})
+                        </p>
+                        <p className="text-[11px] text-slate-500">
+                          <strong>Horarios:</strong> {storePickupInfo.businessHours}
+                        </p>
+                      </>
+                    ) : (
+                      <p>
+                        <strong>Destino:</strong>{" "}
+                        {order.shippingAddress || "Domicilio no informado"}
+                        {order.shippingLocalityName || order.shippingCity
+                          ? `, ${order.shippingLocalityName || order.shippingCity}`
+                          : ""}
+                        {order.shippingProvinceName
+                          ? `, ${order.shippingProvinceName}`
+                          : ""}
+                        {order.shippingPostalCode
+                          ? ` (CP ${order.shippingPostalCode})`
+                          : ""}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {order.shippingTrackingCode && (
+                  <div className="p-3.5 rounded-2xl bg-emerald-50 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <div>
+                      <span className="text-[10px] font-black uppercase tracking-wider text-emerald-800 block">
+                        Código de seguimiento
+                      </span>
+                      <span className="font-mono font-bold text-sm text-emerald-950">
+                        {order.shippingTrackingCode}
+                      </span>
+                    </div>
+                    {order.shippingTrackingUrl && (
+                      <a
+                        href={order.shippingTrackingUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-700 hover:bg-emerald-800 text-white font-bold text-xs transition-colors self-start sm:self-auto"
+                      >
+                        <span>Seguir envío</span>
+                        <ExternalLink className="w-3.5 h-3.5" />
+                      </a>
+                    )}
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -735,17 +817,30 @@ export function OrderDetailView({ order, simulatedSuccess = false }: OrderDetail
 
                 <div>
                   <span className="text-[10px] uppercase font-bold text-slate-400 block tracking-wider">
-                    DOMICILIO DE FACTURACIÓN Y DE ENTREGA
+                    {isPickupOrder ? "PUNTO DE RETIRO EN LOCAL" : "DOMICILIO DE FACTURACIÓN Y DE ENTREGA"}
                   </span>
-                  <p className="text-slate-800 font-medium leading-snug">
-                    {order.customerName}
-                    <br />
-                    {order.customerPhone}
-                    <br />
-                    {order.shippingAddress || "Saavedra 241"}
-                    <br />
-                    {order.shippingCity || "Formosa"}, CP {order.shippingPostalCode || "3600"}
-                  </p>
+                  {isPickupOrder ? (
+                    <p className="text-slate-800 font-medium leading-snug">
+                      {storePickupInfo.storeAddress}, {storePickupInfo.storeCity} (CP{" "}
+                      {storePickupInfo.storePostalCode})
+                      <br />
+                      <span className="text-[11px] text-slate-500">
+                        {storePickupInfo.businessHours}
+                      </span>
+                    </p>
+                  ) : (
+                    <p className="text-slate-800 font-medium leading-snug">
+                      {order.customerName}
+                      <br />
+                      {order.customerPhone}
+                      <br />
+                      {order.shippingAddress || "Domicilio no informado"}
+                      <br />
+                      {order.shippingLocalityName || order.shippingCity || ""}
+                      {order.shippingProvinceName ? `, ${order.shippingProvinceName}` : ""}
+                      {order.shippingPostalCode ? `, CP ${order.shippingPostalCode}` : ""}
+                    </p>
+                  )}
                 </div>
 
                 <div>
@@ -753,7 +848,7 @@ export function OrderDetailView({ order, simulatedSuccess = false }: OrderDetail
                     FORMA DE ENTREGA
                   </span>
                   <span className="text-slate-800 font-medium">
-                    {order.shippingMethodName?.trim() || getShippingLabel(order.shippingMethod)}
+                    {shippingDisplayLabel}
                   </span>
                 </div>
 

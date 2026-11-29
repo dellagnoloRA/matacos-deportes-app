@@ -1,28 +1,63 @@
 
-async function resolveStoreInfo() {
+import { formatCurrency } from "./utils";
+import type { ShippingStatusType } from "@/schemas/customer";
+import {
+  DEFAULT_STORE_PICKUP_INFO,
+  getShippingStatusLabel,
+  resolveOrderShippingMethodType,
+  resolveShippingDisplayLabel,
+  type ShippingMethodTypeValue,
+  type StorePickupInfo,
+} from "@/schemas/shippingConfig";
+
+export interface ResolvedStoreEmailInfo extends StorePickupInfo {
+  storeName: string;
+  contactEmail: string;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+async function resolveStoreInfo(
+  overridePickup?: StorePickupInfo | null
+): Promise<ResolvedStoreEmailInfo> {
   try {
     const { getStoreSettings } = await import("@/server/actions/storeSettingsActions");
     const res = await getStoreSettings();
     if (res.success && res.data) {
       return {
         storeName: res.data.storeName || "Matacos Deportes",
-        storeAddress: `${res.data.storeAddress}, ${res.data.storeCity}`,
+        storeAddress: overridePickup?.storeAddress || res.data.storeAddress || DEFAULT_STORE_PICKUP_INFO.storeAddress,
+        storeCity: overridePickup?.storeCity || res.data.storeCity || DEFAULT_STORE_PICKUP_INFO.storeCity,
+        storePostalCode:
+          overridePickup?.storePostalCode ||
+          res.data.storePostalCode ||
+          DEFAULT_STORE_PICKUP_INFO.storePostalCode,
+        businessHours:
+          overridePickup?.businessHours ||
+          res.data.businessHours ||
+          DEFAULT_STORE_PICKUP_INFO.businessHours,
         contactEmail: res.data.contactEmail || "ventas@matacosdeportes.com",
       };
     }
-  } catch (err) {
+  } catch {
     // contingencia silenciosa si corre en contexto aislado
   }
   return {
     storeName: "Matacos Deportes",
-    storeAddress: "Saavedra 241, Formosa Capital, Argentina",
+    storeAddress: overridePickup?.storeAddress || DEFAULT_STORE_PICKUP_INFO.storeAddress,
+    storeCity: overridePickup?.storeCity || DEFAULT_STORE_PICKUP_INFO.storeCity,
+    storePostalCode: overridePickup?.storePostalCode || DEFAULT_STORE_PICKUP_INFO.storePostalCode,
+    businessHours: overridePickup?.businessHours || DEFAULT_STORE_PICKUP_INFO.businessHours,
     contactEmail: "ventas@matacosdeportes.com",
   };
 }
-
-import { formatCurrency } from "./utils";
-import type { ShippingStatusType } from "@/schemas/customer";
-import { resolveShippingDisplayLabel } from "@/schemas/shippingConfig";
 
 export interface OrderConfirmationEmailPayload {
   to: string;
@@ -57,7 +92,10 @@ export interface OrderShippingUpdateEmailPayload {
   shippingStatus: ShippingStatusType;
   shippingMethod: string;
   shippingMethodName?: string | null;
+  shippingMethodType?: ShippingMethodTypeValue | null;
   shippingTrackingCode?: string | null;
+  shippingTrackingUrl?: string | null;
+  storePickupInfo?: StorePickupInfo | null;
 }
 
 export interface EmailSendResult {
@@ -71,14 +109,83 @@ export interface EmailSendResult {
 export const CORREO_ARGENTINO_TRACKING_URL =
   "https://www.correoargentino.com.ar/formularios/ondt";
 
-const SHIPPING_STATUS_LABELS: Record<ShippingStatusType, string> = {
-  PENDIENTE: "Pendiente de preparación",
-  EN_PREPARACION: "En preparación en Saavedra 241",
-  LISTO_RETIRO: "Listo para retirar en Saavedra 241, Formosa",
-  EN_CAMINO: "Despachado / En camino",
-  ENTREGADO: "Entregado",
-  CANCELADO: "Cancelado",
-};
+/**
+ * Construye el asunto y cuerpo HTML del correo de actualización logística (RF-19 S11).
+ * - Si hay `shippingTrackingCode` y `shippingTrackingUrl`, muestra código + enlace directo.
+ * - Si hay `shippingTrackingCode` sin `shippingTrackingUrl`, muestra solo el código (sin enlace).
+ * - Para pedidos `RETIRO` (especialmente en `LISTO_RETIRO`), incluye dirección y horario de `StoreSetting`.
+ */
+export function buildOrderShippingUpdateEmailHtml(
+  payload: OrderShippingUpdateEmailPayload,
+  storeInfo: ResolvedStoreEmailInfo
+): { subject: string; html: string; trackingPageUrl: string } {
+  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
+  const trackingPageUrl = `${appUrl}/seguimiento?codigo=${encodeURIComponent(payload.orderCode)}`;
+  const statusLabel = getShippingStatusLabel(payload.shippingStatus, storeInfo);
+  const methodLabel = resolveShippingDisplayLabel({
+    shippingMethod: payload.shippingMethod,
+    shippingMethodName: payload.shippingMethodName,
+  });
+  const methodType = resolveOrderShippingMethodType({
+    shippingMethodType: payload.shippingMethodType,
+    shippingMethod: payload.shippingMethod,
+  });
+  const subject = `Actualización de tu pedido ${payload.orderCode}: ${statusLabel} — ${storeInfo.storeName}`;
+
+  const cleanCode = payload.shippingTrackingCode?.trim() || null;
+  const cleanUrl = payload.shippingTrackingUrl?.trim() || null;
+
+  const trackingBlock = cleanCode
+    ? `
+      <div style="background: #ecfdf5; border: 1px solid #a7f3d0; padding: 16px; border-radius: 12px; margin: 16px 0;">
+        <p style="margin: 0 ${cleanUrl ? "0 8px 0" : "0 0 0"};"><strong>Código de seguimiento (${escapeHtml(methodLabel)}):</strong> <code>${escapeHtml(cleanCode)}</code></p>
+        ${
+          cleanUrl
+            ? `<a href="${escapeHtml(cleanUrl)}" target="_blank" rel="noopener noreferrer" style="color: #047857; font-weight: bold;">Seguir envío &rarr;</a>`
+            : ""
+        }
+      </div>
+    `
+    : "";
+
+  const pickupBlock =
+    methodType === "RETIRO" &&
+    (payload.shippingStatus === "LISTO_RETIRO" ||
+      payload.shippingStatus === "EN_PREPARACION")
+      ? `
+      <div style="background: #f0fdf4; border: 1px solid #bbf7d0; padding: 16px; border-radius: 12px; margin: 16px 0;">
+        <p style="margin: 0 0 6px 0; font-weight: bold; color: #166534;">Datos para retiro en local</p>
+        <p style="margin: 0 0 4px 0;"><strong>Dirección:</strong> ${escapeHtml(storeInfo.storeAddress)}, ${escapeHtml(storeInfo.storeCity)} (CP ${escapeHtml(storeInfo.storePostalCode)})</p>
+        <p style="margin: 0;"><strong>Horarios de atención:</strong> ${escapeHtml(storeInfo.businessHours)}</p>
+      </div>
+    `
+      : "";
+
+  const html = `
+    <div style="font-family: sans-serif; color: #0f172a; max-width: 600px; margin: 0 auto;">
+      <h2 style="color: #06241d;">Actualización de tu pedido ${escapeHtml(payload.orderCode)}</h2>
+      <p>Hola <strong>${escapeHtml(payload.customerName)}</strong>, el estado de tu envío (${escapeHtml(methodLabel)}) se actualizó a:</p>
+      <div style="background: #f8fafc; border-left: 4px solid #00D615; padding: 12px 16px; font-weight: bold; font-size: 16px;">
+        ${escapeHtml(statusLabel)}
+      </div>
+      ${pickupBlock}
+      ${trackingBlock}
+      <p style="margin-top: 20px;">
+        Podés ver la línea de tiempo completa ingresando tu código <strong>${escapeHtml(payload.orderCode)}</strong> y tu correo o DNI en nuestra web:
+      </p>
+      <p style="margin-top: 16px;">
+        <a href="${trackingPageUrl}" style="background: #0f172a; color: #ffffff; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold;">
+          Ver Seguimiento en ${escapeHtml(storeInfo.storeName)}
+        </a>
+      </p>
+      <p style="font-size: 12px; color: #64748b; margin-top: 24px;">
+        ${escapeHtml(storeInfo.storeName)} — ${escapeHtml(storeInfo.storeAddress)}, ${escapeHtml(storeInfo.storeCity)}.
+      </p>
+    </div>
+  `;
+
+  return { subject, html, trackingPageUrl };
+}
 
 /**
  * Envía el correo de confirmación de orden web con el código de seguimiento (WEB-2026-XXXX)
@@ -117,7 +224,7 @@ export async function sendOrderConfirmationEmail(
         </a>
       </p>
       <p style="font-size: 12px; color: #64748b; margin-top: 24px;">
-        ${storeInfo.storeName} — ${storeInfo.storeAddress}.
+        ${storeInfo.storeName} — ${storeInfo.storeAddress}, ${storeInfo.storeCity}.
       </p>
     </div>
   `;
@@ -132,57 +239,21 @@ export async function sendOrderConfirmationEmail(
 
 /**
  * Envía notificación por correo cuando cambia el estado logístico del pedido
- * (ej. cuando pasa a EN_PREPARACION, LISTO_RETIRO o EN_CAMINO con guía de Correo Argentino).
+ * (EN_PREPARACION, LISTO_RETIRO, EN_CAMINO, ENTREGADO).
  */
 export async function sendOrderShippingUpdateEmail(
   payload: OrderShippingUpdateEmailPayload
 ): Promise<EmailSendResult> {
-  const appUrl = process.env.NEXT_PUBLIC_APP_URL || "http://localhost:3000";
-  const trackingPageUrl = `${appUrl}/seguimiento?codigo=${encodeURIComponent(payload.orderCode)}`;
-  const statusLabel =
-    SHIPPING_STATUS_LABELS[payload.shippingStatus] || payload.shippingStatus;
-  const storeInfo = await resolveStoreInfo();
-  const subject = `Actualización de tu pedido ${payload.orderCode}: ${statusLabel} — ${storeInfo.storeName}`;
-
-  const correoBlock =
-    payload.shippingMethod === "CORREO_ARGENTINO" &&
-    payload.shippingTrackingCode
-      ? `
-      <div style="background: #ecfdf5; border: 1px solid #a7f3d0; padding: 16px; border-radius: 12px; margin: 16px 0;">
-        <p style="margin: 0 0 8px 0;"><strong>Código de Guía Correo Argentino:</strong> <code>${payload.shippingTrackingCode}</code></p>
-        <a href="${CORREO_ARGENTINO_TRACKING_URL}" target="_blank" style="color: #047857; font-weight: bold;">
-          Seguir envío en Correo Argentino &rarr;
-        </a>
-      </div>
-    `
-      : "";
-
-  const htmlBody = `
-    <div style="font-family: sans-serif; color: #0f172a; max-width: 600px; margin: 0 auto;">
-      <h2 style="color: #06241d;">Actualización de tu pedido ${payload.orderCode}</h2>
-      <p>Hola <strong>${payload.customerName}</strong>, el estado de tu envío se actualizó a:</p>
-      <div style="background: #f8fafc; border-left: 4px solid #00D615; padding: 12px 16px; font-weight: bold; font-size: 16px;">
-        ${statusLabel}
-      </div>
-      ${correoBlock}
-      <p style="margin-top: 20px;">
-        Podés ver la línea de tiempo completa ingresando tu código <strong>${payload.orderCode}</strong> y tu correo o DNI en nuestra web:
-      </p>
-      <p style="margin-top: 16px;">
-        <a href="${trackingPageUrl}" style="background: #0f172a; color: #ffffff; padding: 12px 20px; border-radius: 8px; text-decoration: none; font-weight: bold;">
-          Ver Seguimiento en Matacos Deportes
-        </a>
-      </p>
-      <p style="font-size: 12px; color: #64748b; margin-top: 24px;">
-        ${storeInfo.storeName} — ${storeInfo.storeAddress}.
-      </p>
-    </div>
-  `;
+  const storeInfo = await resolveStoreInfo(payload.storePickupInfo);
+  const { subject, html, trackingPageUrl } = buildOrderShippingUpdateEmailHtml(
+    payload,
+    storeInfo
+  );
 
   return dispatchEmail({
     to: payload.to,
     subject,
-    html: htmlBody,
+    html,
     previewUrl: trackingPageUrl,
   });
 }

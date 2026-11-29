@@ -24,6 +24,11 @@ import {
   type CustomerOrderDetailDTO,
 } from "@/server/actions/ecommerce/customerActions";
 import { formatCurrency } from "@/lib/utils";
+import {
+  getShippingStatusLabel,
+  resolveOrderShippingMethodType,
+  resolveShippingDisplayLabel,
+} from "@/schemas/shippingConfig";
 
 interface OrderTrackingViewProps {
   initialCode?: string;
@@ -209,73 +214,110 @@ export function OrderTrackingView({
 
             <div className="p-6 space-y-6">
               {/* Estado Logístico */}
-              <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
-                <div className="flex items-start gap-3">
-                  {order.shippingMethodType === "RETIRO" ||
-                  (!order.shippingMethodType &&
-                    order.shippingMethod === "RETIRO_LOCAL") ? (
-                    <MapPin className="w-5 h-5 text-[#00A811] shrink-0 mt-0.5" />
-                  ) : (
-                    <Truck className="w-5 h-5 text-slate-700 shrink-0 mt-0.5" />
-                  )}
-                  <div className="space-y-0.5">
-                    <p className="font-extrabold text-slate-900">
-                      Estado logístico: {order.shippingStatus.replace(/_/g, " ")}
-                    </p>
-                    {order.shippingMethodName?.trim() && (
-                      <p className="font-bold text-slate-800">
-                        {order.shippingMethodName}
-                      </p>
-                    )}
-                    <p className="text-slate-600">
-                      {order.shippingAddress}
-                      {order.shippingCity ? `, ${order.shippingCity}` : ""}
-                    </p>
-                    {order.shippingTrackingCode && (
-                      <p className="font-bold text-emerald-700 pt-1">
-                        Código de seguimiento: {order.shippingTrackingCode}
-                      </p>
-                    )}
-                  </div>
-                </div>
+              {(() => {
+                const isPickup = resolveOrderShippingMethodType(order) === "RETIRO";
+                const effectiveTrackingUrl =
+                  order.shippingTrackingUrl || order.correoArgentinoTrackingUrl;
+                const statusLabel = getShippingStatusLabel(
+                  order.shippingStatus,
+                  order.storePickupInfo
+                );
+                const methodLabel = resolveShippingDisplayLabel({
+                  shippingMethod: order.shippingMethod,
+                  shippingMethodName: order.shippingMethodName,
+                });
 
-                <div className="flex flex-wrap gap-2">
-                  {order.status === "PENDIENTE_PAGO" &&
-                    (order.customerDni || order.customerEmail) && (
-                      <Link
-                        href={`/checkout?orden=${encodeURIComponent(
-                          order.orderCode
-                        )}&verificacion=${encodeURIComponent(
-                          order.customerDni || order.customerEmail || ""
-                        )}`}
-                        className="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-white font-black text-xs inline-flex items-center gap-1.5 transition-colors"
+                return (
+                  <div className="bg-slate-50 rounded-2xl p-4 border border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs">
+                    <div className="flex items-start gap-3">
+                      {isPickup ? (
+                        <MapPin className="w-5 h-5 text-[#00A811] shrink-0 mt-0.5" />
+                      ) : (
+                        <Truck className="w-5 h-5 text-slate-700 shrink-0 mt-0.5" />
+                      )}
+                      <div className="space-y-0.5">
+                        <p className="font-extrabold text-slate-900">
+                          Estado logístico: {statusLabel}
+                        </p>
+                        <p className="font-bold text-slate-800">{methodLabel}</p>
+                        {isPickup ? (
+                          <div className="text-slate-600 space-y-0.5">
+                            <p>
+                              Retiro en local:{" "}
+                              <strong>
+                                {order.storePickupInfo.storeAddress},{" "}
+                                {order.storePickupInfo.storeCity}
+                              </strong>{" "}
+                              (CP {order.storePickupInfo.storePostalCode})
+                            </p>
+                            <p className="text-[11px] text-slate-500">
+                              Horarios: {order.storePickupInfo.businessHours}
+                            </p>
+                          </div>
+                        ) : (
+                          <p className="text-slate-600">
+                            {order.shippingAddress}
+                            {order.shippingLocalityName || order.shippingCity
+                              ? `, ${order.shippingLocalityName || order.shippingCity}`
+                              : ""}
+                            {order.shippingProvinceName
+                              ? `, ${order.shippingProvinceName}`
+                              : ""}
+                            {order.shippingPostalCode
+                              ? ` (CP ${order.shippingPostalCode})`
+                              : ""}
+                          </p>
+                        )}
+                        {order.shippingTrackingCode && (
+                          <p className="font-bold text-emerald-700 pt-1">
+                            Código de seguimiento:{" "}
+                            <span className="font-mono">
+                              {order.shippingTrackingCode}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap gap-2">
+                      {order.status === "PENDIENTE_PAGO" &&
+                        (order.customerDni || order.customerEmail) && (
+                          <Link
+                            href={`/checkout?orden=${encodeURIComponent(
+                              order.orderCode
+                            )}&verificacion=${encodeURIComponent(
+                              order.customerDni || order.customerEmail || ""
+                            )}`}
+                            className="px-3.5 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 text-white font-black text-xs inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <CreditCard className="w-3.5 h-3.5 text-[#00D615]" />
+                            <span>Pagar Pedido Ahora</span>
+                          </Link>
+                        )}
+                      {effectiveTrackingUrl && (
+                        <a
+                          href={effectiveTrackingUrl}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="px-3.5 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold text-xs inline-flex items-center gap-1.5 transition-colors"
+                        >
+                          <span>Seguir envío</span>
+                          <ExternalLink className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                      <a
+                        href={order.whatsappSupportUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="px-3.5 py-2 rounded-xl bg-[#00D615] hover:bg-[#00b812] text-slate-950 font-black text-xs inline-flex items-center gap-1.5"
                       >
-                        <CreditCard className="w-3.5 h-3.5 text-[#00D615]" />
-                        <span>Pagar Pedido Ahora</span>
-                      </Link>
-                    )}
-                  {order.correoArgentinoTrackingUrl && (
-                    <a
-                      href={order.correoArgentinoTrackingUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="px-3.5 py-2 rounded-xl bg-blue-50 text-blue-800 border border-blue-200 font-bold text-xs inline-flex items-center gap-1.5"
-                    >
-                      <span>Seguir en Correo Argentino</span>
-                      <ExternalLink className="w-3.5 h-3.5" />
-                    </a>
-                  )}
-                  <a
-                    href={order.whatsappSupportUrl}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    className="px-3.5 py-2 rounded-xl bg-[#00D615] hover:bg-[#00b812] text-slate-950 font-black text-xs inline-flex items-center gap-1.5"
-                  >
-                    <MessageCircle className="w-3.5 h-3.5" />
-                    <span>Consultar por WhatsApp</span>
-                  </a>
-                </div>
-              </div>
+                        <MessageCircle className="w-3.5 h-3.5" />
+                        <span>Consultar por WhatsApp</span>
+                      </a>
+                    </div>
+                  </div>
+                );
+              })()}
 
               {/* Artículos */}
               <div className="divide-y divide-slate-100">

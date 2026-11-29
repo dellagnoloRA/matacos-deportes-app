@@ -38,6 +38,11 @@ import type { ShippingStatusType } from "@/schemas/customer";
 import { formatCurrency } from "@/lib/utils";
 import { useCartStore } from "@/store/cartStore";
 import { useCustomerStore } from "@/store/customerStore";
+import {
+  getShippingStatusLabel,
+  resolveOrderShippingMethodType,
+  resolveShippingDisplayLabel,
+} from "@/schemas/shippingConfig";
 
 export type AccountTab =
   | "compras"
@@ -409,6 +414,13 @@ export function CustomerAccountView({
                 const shipBadge =
                   SHIPPING_STATUS_INFO[order.shippingStatus] ||
                   SHIPPING_STATUS_INFO.PENDIENTE;
+                const shipStatusLabel = getShippingStatusLabel(
+                  order.shippingStatus,
+                  order.storePickupInfo
+                );
+                const isPickup = resolveOrderShippingMethodType(order) === "RETIRO";
+                const effectiveTrackingUrl =
+                  order.shippingTrackingUrl || order.correoArgentinoTrackingUrl;
                 const isCanceling = cancelingOrderId === order.id;
 
                 return (
@@ -452,7 +464,7 @@ export function CustomerAccountView({
                           <span
                             className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${shipBadge.className}`}
                           >
-                            {shipBadge.label}
+                            {shipStatusLabel}
                           </span>
                         </div>
                         <p className="text-xs text-slate-500">
@@ -514,33 +526,51 @@ export function CustomerAccountView({
                       {/* Shipping & Totals Summary */}
                       <div className="pt-3 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-xs text-slate-600">
                         <div className="flex items-start gap-2">
-                          {order.shippingMethodType === "RETIRO" ||
-                          (!order.shippingMethodType &&
-                            order.shippingMethod === "RETIRO_LOCAL") ? (
+                          {isPickup ? (
                             <MapPin className="w-4 h-4 text-[#00A811] shrink-0 mt-0.5" />
                           ) : (
                             <Truck className="w-4 h-4 text-slate-600 shrink-0 mt-0.5" />
                           )}
                           <div>
                             <p className="font-bold text-slate-800">
-                              {order.shippingMethodName?.trim() ||
-                                SHIPPING_METHOD_LABELS[order.shippingMethod] ||
-                                order.shippingMethod}
+                              {resolveShippingDisplayLabel({
+                                shippingMethod: order.shippingMethod,
+                                shippingMethodName: order.shippingMethodName,
+                              })}
                               {" • "}
                               {order.shippingCost === 0
-                                ? "Sin cargo"
+                                ? "Gratis"
                                 : formatCurrency(order.shippingCost)}
                             </p>
-                            <p className="text-[11px] text-slate-500">
-                              {order.shippingAddress}
-                              {order.shippingCity ? `, ${order.shippingCity}` : ""}
-                              {order.shippingPostalCode
-                                ? ` (CP ${order.shippingPostalCode})`
-                                : ""}
-                            </p>
+                            {isPickup ? (
+                              <div className="text-[11px] text-slate-500 space-y-0.5">
+                                <p>
+                                  {order.storePickupInfo.storeAddress},{" "}
+                                  {order.storePickupInfo.storeCity} (CP{" "}
+                                  {order.storePickupInfo.storePostalCode})
+                                </p>
+                                <p>Horarios: {order.storePickupInfo.businessHours}</p>
+                              </div>
+                            ) : (
+                              <p className="text-[11px] text-slate-500">
+                                {order.shippingAddress}
+                                {order.shippingLocalityName || order.shippingCity
+                                  ? `, ${order.shippingLocalityName || order.shippingCity}`
+                                  : ""}
+                                {order.shippingProvinceName
+                                  ? `, ${order.shippingProvinceName}`
+                                  : ""}
+                                {order.shippingPostalCode
+                                  ? ` (CP ${order.shippingPostalCode})`
+                                  : ""}
+                              </p>
+                            )}
                             {order.shippingTrackingCode && (
                               <p className="text-[11px] font-bold text-emerald-700 mt-1">
-                                Guía de seguimiento: {order.shippingTrackingCode}
+                                Código de seguimiento:{" "}
+                                <span className="font-mono">
+                                  {order.shippingTrackingCode}
+                                </span>
                               </p>
                             )}
                           </div>
@@ -565,14 +595,14 @@ export function CustomerAccountView({
                               </Link>
                             )}
 
-                          {order.correoArgentinoTrackingUrl && (
+                          {effectiveTrackingUrl && (
                             <a
-                              href={order.correoArgentinoTrackingUrl}
+                              href={effectiveTrackingUrl}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="px-3 py-2 rounded-xl bg-blue-50 hover:bg-blue-100 text-blue-800 border border-blue-200 font-bold text-xs inline-flex items-center gap-1.5 transition-colors"
                             >
-                              <span>Seguir en Correo Argentino</span>
+                              <span>Seguir envío</span>
                               <ExternalLink className="w-3.5 h-3.5" />
                             </a>
                           )}
