@@ -691,6 +691,93 @@ async function runRf19ShippingAdminTests() {
         "Rechazo S20 al editar un método existente no modifica ni nombre, ni precio, ni sus entradas previas",
         JSON.stringify({ failedEdit, reloadedInterior })
       );
+
+      // 2g (Obs 2c). Edición exitosa que reemplaza zonas y exclusiones -> las exclusiones viejas desaparecen
+      const replacedZonesEdit = await updateShippingMethodService(
+        userId,
+        {
+          id: createdInterior.data!.id,
+          name: "Envío interior de Formosa (actualizado)",
+          type: "DOMICILIO",
+          price: 6500,
+          estimatedDaysMin: 2,
+          estimatedDaysMax: 4,
+          zoneMode: "PROVINCIA_LOCALIDAD",
+          zoneEntries: [
+            {
+              kind: "PROVINCIA",
+              provinceId: FORMOSA_PROVINCE_ID,
+              excludedLocalityIds: [CLORINDA_LOCALITY_ID],
+            },
+          ],
+        },
+        { tx }
+      );
+
+      const dbEntriesAfterReplace = await tx.shippingZoneEntry.findMany({
+        where: { shippingMethodId: createdInterior.data!.id },
+      });
+      const dbExcludedIds = dbEntriesAfterReplace
+        .filter((e) => e.kind === "EXCLUSION_LOCALIDAD")
+        .map((e) => e.localityId);
+
+      assert(
+        replacedZonesEdit.success &&
+          replacedZonesEdit.data?.zonePreview ===
+            "Formosa (toda la provincia) excepto: Clorinda" &&
+          dbEntriesAfterReplace.length === 2 &&
+          dbExcludedIds.length === 1 &&
+          dbExcludedIds[0] === CLORINDA_LOCALITY_ID &&
+          !dbExcludedIds.includes(FORMOSA_CAPITAL_LOCALITY_ID),
+        "Obs (2c): edición exitosa que reemplaza zonas y exclusiones elimina las exclusiones viejas en BD y DTO",
+        JSON.stringify({
+          preview: replacedZonesEdit.data?.zonePreview,
+          dbEntriesAfterReplace,
+        })
+      );
+
+      // 2h (Obs 2a). Desactivar método y editar precio SIN enviar `active` -> debe seguir inactivo
+      const deactivatedInterior = await toggleShippingMethodActiveService(
+        userId,
+        { id: createdInterior.data!.id, active: false },
+        { tx }
+      );
+      const editedWithoutActive = await updateShippingMethodService(
+        userId,
+        {
+          id: createdInterior.data!.id,
+          name: "Envío interior de Formosa (actualizado)",
+          type: "DOMICILIO",
+          price: 7200,
+          estimatedDaysMin: 2,
+          estimatedDaysMax: 4,
+          zoneMode: "PROVINCIA_LOCALIDAD",
+          zoneEntries: [
+            {
+              kind: "PROVINCIA",
+              provinceId: FORMOSA_PROVINCE_ID,
+              excludedLocalityIds: [CLORINDA_LOCALITY_ID],
+            },
+          ],
+        },
+        { tx }
+      );
+
+      assert(
+        deactivatedInterior.success &&
+          deactivatedInterior.data?.active === false &&
+          editedWithoutActive.success &&
+          editedWithoutActive.data?.price === 7200 &&
+          editedWithoutActive.data?.active === false,
+        "Obs (2a): editar un método desactivado sin enviar `active` conserva active=false y actualiza el precio",
+        JSON.stringify({
+          afterToggle: deactivatedInterior.data?.active,
+          afterEdit: {
+            price: editedWithoutActive.data?.price,
+            active: editedWithoutActive.data?.active,
+          },
+        })
+      );
     });
 
     // =========================================================================
@@ -998,6 +1085,90 @@ async function runRf19ShippingAdminTests() {
         "S9: método personalizado sin pedidos asociados y sin systemKey se elimina físicamente",
         JSON.stringify({ deleteNoOrderRes, goneAfterDelete })
       );
+
+      // 4d (Obs 2c). Borrar un método personalizado CON zonas y exclusiones (sin pedidos) -> borra método y cascada de zonas
+      const customWithZones = await createShippingMethodService(
+        userId,
+        {
+          name: "Envío Borrable con Zonas",
+          type: "DOMICILIO",
+          price: 3800,
+          estimatedDaysMin: 1,
+          estimatedDaysMax: 3,
+          zoneMode: "PROVINCIA_LOCALIDAD",
+          zoneEntries: [
+            {
+              kind: "PROVINCIA",
+              provinceId: FORMOSA_PROVINCE_ID,
+              excludedLocalityIds: [FORMOSA_CAPITAL_LOCALITY_ID],
+            },
+          ],
+        },
+        { tx }
+      );
+
+      const entriesBeforeDeleteWithZones = await tx.shippingZoneEntry.count({
+        where: { shippingMethodId: customWithZones.data!.id },
+      });
+      const deleteWithZonesRes = await deleteShippingMethodService(
+        userId,
+        { id: customWithZones.data!.id },
+        { tx }
+      );
+      const entriesAfterDeleteWithZones = await tx.shippingZoneEntry.count({
+        where: { shippingMethodId: customWithZones.data!.id },
+      });
+
+      assert(
+        customWithZones.success &&
+          entriesBeforeDeleteWithZones === 2 &&
+          deleteWithZonesRes.success &&
+          entriesAfterDeleteWithZones === 0,
+        "Obs (2c): borrar método personalizado con zonas y exclusiones elimina el método y todas sus entradas de zona",
+        JSON.stringify({
+          entriesBeforeDeleteWithZones,
+          deleteWithZonesRes,
+          entriesAfterDeleteWithZones,
+        })
+      );
+
+      // 4e (Obs 2b). deleteShippingMethodService captura errores inesperados y no expone detalles de Prisma al cliente
+      const fakeBrokenTx = {
+        user: tx.user,
+        shippingMethod: {
+          findUnique: async () => {
+            throw new Error(
+              "PrismaClientKnownRequestError P2025 internal database failure detail"
+            );
+          },
+        },
+      } as unknown as Prisma.TransactionClient;
+
+      let deleteUnexpectedThrew = false;
+      let deleteUnexpectedRes: Awaited<
+        ReturnType<typeof deleteShippingMethodService>
+      > | null = null;
+      try {
+        deleteUnexpectedRes = await deleteShippingMethodService(
+          userId,
+          { id: "00000000-0000-4000-8000-000000000099" },
+          { tx: fakeBrokenTx }
+        );
+      } catch {
+        deleteUnexpectedThrew = true;
+      }
+
+      assert(
+        !deleteUnexpectedThrew &&
+          deleteUnexpectedRes !== null &&
+          !deleteUnexpectedRes.success &&
+          typeof deleteUnexpectedRes.error === "string" &&
+          deleteUnexpectedRes.error.length > 0 &&
+          !deleteUnexpectedRes.error.includes("PrismaClient") &&
+          !deleteUnexpectedRes.error.includes("P2025"),
+        "Obs (2b): deleteShippingMethodService captura errores inesperados y devuelve mensaje genérico sin exponer detalles técnicos",
+        JSON.stringify({ deleteUnexpectedThrew, deleteUnexpectedRes })
+      );
     });
 
     // =========================================================================
@@ -1212,6 +1383,82 @@ async function runRf19ShippingAdminTests() {
         reorderRes.success && idxM2 !== -1 && idxM1 !== -1 && idxM2 < idxM1,
         "Reordenamiento atómico actualiza displayOrder y refleja el nuevo orden al listar",
         JSON.stringify({ idxM2, idxM1 })
+      );
+
+      // 5b (Obs 2c). Activar/editar un ID inexistente -> error controlado sin modificar nada
+      const missingUuid = "00000000-0000-4000-8000-000000000404";
+      const toggleMissing = await toggleShippingMethodActiveService(
+        userId,
+        { id: missingUuid, active: false },
+        { tx }
+      );
+      const editMissing = await updateShippingMethodService(
+        userId,
+        {
+          id: missingUuid,
+          name: "Inexistente",
+          type: "DOMICILIO",
+          price: 1000,
+          estimatedDaysMin: 1,
+          estimatedDaysMax: 2,
+          zoneMode: "TODO_EL_PAIS",
+          zoneEntries: [],
+        },
+        { tx }
+      );
+
+      assert(
+        !toggleMissing.success && !editMissing.success,
+        "Obs (2c): activar/desactivar y editar un ID inexistente devuelven error controlado",
+        JSON.stringify({ toggleMissing, editMissing })
+      );
+
+      // 5c (Obs 2c). Reordenar con IDs repetidos o inexistentes -> rechazo sin modificar displayOrder vigente
+      const orderBeforeBadReorder = await tx.shippingMethod.findMany({
+        where: { id: { in: [m1.data!.id, m2.data!.id] } },
+        select: { id: true, displayOrder: true },
+        orderBy: { id: "asc" },
+      });
+
+      const reorderDuplicate = await reorderShippingMethodsService(
+        userId,
+        {
+          items: [
+            { id: m1.data!.id, displayOrder: 10 },
+            { id: m1.data!.id, displayOrder: 20 },
+          ],
+        },
+        { tx }
+      );
+      const reorderMissing = await reorderShippingMethodsService(
+        userId,
+        {
+          items: [
+            { id: m1.data!.id, displayOrder: 10 },
+            { id: missingUuid, displayOrder: 20 },
+          ],
+        },
+        { tx }
+      );
+
+      const orderAfterBadReorder = await tx.shippingMethod.findMany({
+        where: { id: { in: [m1.data!.id, m2.data!.id] } },
+        select: { id: true, displayOrder: true },
+        orderBy: { id: "asc" },
+      });
+
+      assert(
+        !reorderDuplicate.success &&
+          !reorderMissing.success &&
+          JSON.stringify(orderBeforeBadReorder) ===
+            JSON.stringify(orderAfterBadReorder),
+        "Obs (2c): reordenar con IDs repetidos o inexistentes se rechaza sin alterar el orden vigente",
+        JSON.stringify({
+          reorderDuplicate: reorderDuplicate.error,
+          reorderMissing: reorderMissing.error,
+          orderBeforeBadReorder,
+          orderAfterBadReorder,
+        })
       );
 
       // Preview puro helper

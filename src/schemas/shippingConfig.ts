@@ -115,166 +115,190 @@ export type ParsedShippingZoneEntryInput = z.output<
   typeof ShippingZoneEntryInputSchema
 >;
 
-export const ShippingMethodInputSchema = z
-  .object({
-    name: z
-      .string()
-      .trim()
-      .min(2, "El nombre del método debe tener al menos 2 caracteres.")
-      .max(120, "El nombre del método no puede superar los 120 caracteres."),
-    description: OptionalTrimmedNullableString(500, "La descripción"),
-    active: z.boolean().optional().default(true),
-    displayOrder: z
-      .number({ invalid_type_error: "El orden debe ser un número entero." })
-      .int("El orden debe ser un número entero.")
-      .min(0, "El orden no puede ser negativo.")
-      .optional(),
-    type: ShippingMethodTypeSchema,
-    price: z
-      .number({ invalid_type_error: "El precio debe ser numérico." })
-      .finite("El precio debe ser un número válido.")
-      .min(0, "El precio no puede ser negativo."),
-    estimatedDaysMin: z
-      .number({ invalid_type_error: "La demora mínima debe ser un número entero." })
-      .int("La demora mínima debe ser un número entero.")
-      .min(0, "La demora mínima no puede ser negativa."),
-    estimatedDaysMax: z
-      .number({ invalid_type_error: "La demora máxima debe ser un número entero." })
-      .int("La demora máxima debe ser un número entero.")
-      .min(0, "La demora máxima no puede ser negativa."),
-    minOrderAmount: z
-      .number({ invalid_type_error: "El monto mínimo debe ser numérico." })
-      .finite("El monto mínimo debe ser un número válido.")
-      .min(0, "El monto mínimo no puede ser negativo.")
-      .optional()
-      .nullable()
-      .transform((v) => (v === undefined ? null : v)),
-    maxOrderAmount: z
-      .number({ invalid_type_error: "El monto máximo debe ser numérico." })
-      .finite("El monto máximo debe ser un número válido.")
-      .min(0, "El monto máximo no puede ser negativo.")
-      .optional()
-      .nullable()
-      .transform((v) => (v === undefined ? null : v)),
-    freeShippingFromAmount: z
-      .number({
-        invalid_type_error: "El monto para envío gratis debe ser numérico.",
-      })
-      .finite("El monto para envío gratis debe ser un número válido.")
-      .gt(0, "El monto para envío gratis debe ser mayor a 0.")
-      .optional()
-      .nullable()
-      .transform((v) => (v === undefined ? null : v)),
-    trackingUrlTemplate: OptionalTrimmedNullableString(
-      500,
-      "La URL de seguimiento"
-    ).refine(
-      (val) => val === null || isValidTrackingUrlTemplate(val),
-      "La URL de seguimiento debe comenzar con http:// o https:// e incluir el marcador {codigo}."
-    ),
-    zoneMode: ShippingZoneModeSchema,
-    zoneEntries: z.array(ShippingZoneEntryInputSchema).optional().default([]),
-  })
-  .superRefine((data, ctx) => {
-    if (data.estimatedDaysMin > data.estimatedDaysMax) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["estimatedDaysMax"],
-        message: "La demora máxima no puede ser menor a la demora mínima.",
-      });
-    }
+const ShippingMethodFieldsShape = {
+  name: z
+    .string()
+    .trim()
+    .min(2, "El nombre del método debe tener al menos 2 caracteres.")
+    .max(120, "El nombre del método no puede superar los 120 caracteres."),
+  description: OptionalTrimmedNullableString(500, "La descripción"),
+  displayOrder: z
+    .number({ invalid_type_error: "El orden debe ser un número entero." })
+    .int("El orden debe ser un número entero.")
+    .min(0, "El orden no puede ser negativo.")
+    .optional(),
+  type: ShippingMethodTypeSchema,
+  price: z
+    .number({ invalid_type_error: "El precio debe ser numérico." })
+    .finite("El precio debe ser un número válido.")
+    .min(0, "El precio no puede ser negativo."),
+  estimatedDaysMin: z
+    .number({ invalid_type_error: "La demora mínima debe ser un número entero." })
+    .int("La demora mínima debe ser un número entero.")
+    .min(0, "La demora mínima no puede ser negativa."),
+  estimatedDaysMax: z
+    .number({ invalid_type_error: "La demora máxima debe ser un número entero." })
+    .int("La demora máxima debe ser un número entero.")
+    .min(0, "La demora máxima no puede ser negativa."),
+  minOrderAmount: z
+    .number({ invalid_type_error: "El monto mínimo debe ser numérico." })
+    .finite("El monto mínimo debe ser un número válido.")
+    .min(0, "El monto mínimo no puede ser negativo.")
+    .optional()
+    .nullable()
+    .transform((v) => (v === undefined ? null : v)),
+  maxOrderAmount: z
+    .number({ invalid_type_error: "El monto máximo debe ser numérico." })
+    .finite("El monto máximo debe ser un número válido.")
+    .min(0, "El monto máximo no puede ser negativo.")
+    .optional()
+    .nullable()
+    .transform((v) => (v === undefined ? null : v)),
+  freeShippingFromAmount: z
+    .number({
+      invalid_type_error: "El monto para envío gratis debe ser numérico.",
+    })
+    .finite("El monto para envío gratis debe ser un número válido.")
+    .gt(0, "El monto para envío gratis debe ser mayor a 0.")
+    .optional()
+    .nullable()
+    .transform((v) => (v === undefined ? null : v)),
+  trackingUrlTemplate: OptionalTrimmedNullableString(
+    500,
+    "La URL de seguimiento"
+  ).refine(
+    (val) => val === null || isValidTrackingUrlTemplate(val),
+    "La URL de seguimiento debe comenzar con http:// o https:// e incluir el marcador {codigo}."
+  ),
+  zoneMode: ShippingZoneModeSchema,
+  zoneEntries: z.array(ShippingZoneEntryInputSchema).optional().default([]),
+} as const;
 
-    if (
-      data.minOrderAmount !== null &&
-      data.maxOrderAmount !== null &&
-      data.minOrderAmount > data.maxOrderAmount
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["maxOrderAmount"],
-        message: "El monto mínimo no puede ser mayor al monto máximo.",
-      });
-    }
+interface ShippingMethodRefinementTarget {
+  estimatedDaysMin: number;
+  estimatedDaysMax: number;
+  minOrderAmount: number | null;
+  maxOrderAmount: number | null;
+  zoneMode: ShippingZoneModeValue;
+  zoneEntries: ParsedShippingZoneEntryInput[];
+}
 
-    if (data.zoneMode === "TODO_EL_PAIS" && data.zoneEntries.length > 0) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["zoneEntries"],
-        message:
-          'Un método configurado como "Todo el país" no debe incluir entradas de provincia o localidad.',
-      });
-    }
+function applyShippingMethodRefinements(
+  data: ShippingMethodRefinementTarget,
+  ctx: z.RefinementCtx
+): void {
+  if (data.estimatedDaysMin > data.estimatedDaysMax) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["estimatedDaysMax"],
+      message: "La demora máxima no puede ser menor a la demora mínima.",
+    });
+  }
 
-    if (
-      data.zoneMode === "PROVINCIA_LOCALIDAD" &&
-      data.zoneEntries.length === 0
-    ) {
-      ctx.addIssue({
-        code: z.ZodIssueCode.custom,
-        path: ["zoneEntries"],
-        message:
-          "Agregá al menos una provincia o localidad para este modo de zona.",
-      });
-    }
+  if (
+    data.minOrderAmount !== null &&
+    data.maxOrderAmount !== null &&
+    data.minOrderAmount > data.maxOrderAmount
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["maxOrderAmount"],
+      message: "El monto mínimo no puede ser mayor al monto máximo.",
+    });
+  }
 
-    if (data.zoneMode === "PROVINCIA_LOCALIDAD") {
-      const seenProvinces = new Set<string>();
-      const includedLocalities = new Set<string>();
-      const excludedLocalities = new Set<string>();
+  if (data.zoneMode === "TODO_EL_PAIS" && data.zoneEntries.length > 0) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["zoneEntries"],
+      message:
+        'Un método configurado como "Todo el país" no debe incluir entradas de provincia o localidad.',
+    });
+  }
 
-      for (let i = 0; i < data.zoneEntries.length; i++) {
-        const entry = data.zoneEntries[i]!;
-        if (entry.kind === "PROVINCIA") {
-          if (seenProvinces.has(entry.provinceId)) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              path: ["zoneEntries", i, "provinceId"],
-              message:
-                'No podés repetir la misma provincia como entrada "Toda la provincia" en el mismo método.',
-            });
-          }
-          seenProvinces.add(entry.provinceId);
+  if (
+    data.zoneMode === "PROVINCIA_LOCALIDAD" &&
+    data.zoneEntries.length === 0
+  ) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      path: ["zoneEntries"],
+      message:
+        "Agregá al menos una provincia o localidad para este modo de zona.",
+    });
+  }
 
-          for (const excludedId of entry.excludedLocalityIds) {
-            excludedLocalities.add(excludedId);
-          }
-        } else if (entry.localityId) {
-          if (includedLocalities.has(entry.localityId)) {
-            ctx.addIssue({
-              code: z.ZodIssueCode.custom,
-              path: ["zoneEntries", i, "localityId"],
-              message:
-                "No podés repetir la misma localidad en el mismo método.",
-            });
-          }
-          includedLocalities.add(entry.localityId);
-        }
-      }
+  if (data.zoneMode === "PROVINCIA_LOCALIDAD") {
+    const seenProvinces = new Set<string>();
+    const includedLocalities = new Set<string>();
+    const excludedLocalities = new Set<string>();
 
-      // S20 regla #4: prohibir que la misma localidad esté incluida y excluida en el mismo método
-      for (const localityId of includedLocalities) {
-        if (excludedLocalities.has(localityId)) {
+    for (let i = 0; i < data.zoneEntries.length; i++) {
+      const entry = data.zoneEntries[i]!;
+      if (entry.kind === "PROVINCIA") {
+        if (seenProvinces.has(entry.provinceId)) {
           ctx.addIssue({
             code: z.ZodIssueCode.custom,
-            path: ["zoneEntries"],
-            message: S20_ERR_LOCALITY_INCLUDED_AND_EXCLUDED,
+            path: ["zoneEntries", i, "provinceId"],
+            message:
+              'No podés repetir la misma provincia como entrada "Toda la provincia" en el mismo método.',
           });
-          break;
         }
+        seenProvinces.add(entry.provinceId);
+
+        for (const excludedId of entry.excludedLocalityIds) {
+          excludedLocalities.add(excludedId);
+        }
+      } else if (entry.localityId) {
+        if (includedLocalities.has(entry.localityId)) {
+          ctx.addIssue({
+            code: z.ZodIssueCode.custom,
+            path: ["zoneEntries", i, "localityId"],
+            message:
+              "No podés repetir la misma localidad en el mismo método.",
+          });
+        }
+        includedLocalities.add(entry.localityId);
       }
     }
-  });
+
+    // S20 regla #4: prohibir que la misma localidad esté incluida y excluida en el mismo método
+    for (const localityId of includedLocalities) {
+      if (excludedLocalities.has(localityId)) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          path: ["zoneEntries"],
+          message: S20_ERR_LOCALITY_INCLUDED_AND_EXCLUDED,
+        });
+        break;
+      }
+    }
+  }
+}
+
+export const ShippingMethodInputSchema = z
+  .object({
+    ...ShippingMethodFieldsShape,
+    active: z.boolean().optional().default(true),
+  })
+  .superRefine(applyShippingMethodRefinements);
 
 export type CreateShippingMethodInput = z.input<typeof ShippingMethodInputSchema>;
 export type ParsedCreateShippingMethodInput = z.output<
   typeof ShippingMethodInputSchema
 >;
 
-export const UpdateShippingMethodSchema = ShippingMethodInputSchema.and(
-  z.object({
+/**
+ * En edición, `active` NO tiene default(true): si se omite, el servicio conserva
+ * el estado actual del método (igual que `displayOrder`).
+ */
+export const UpdateShippingMethodSchema = z
+  .object({
     id: z.string().uuid("El identificador del método de envío es inválido."),
+    ...ShippingMethodFieldsShape,
+    active: z.boolean().optional(),
   })
-);
+  .superRefine(applyShippingMethodRefinements);
 export type UpdateShippingMethodInput = z.input<typeof UpdateShippingMethodSchema>;
 
 export const ToggleShippingMethodActiveSchema = z.object({

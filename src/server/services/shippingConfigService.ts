@@ -494,51 +494,67 @@ export async function listShippingMethodsAdminService(
   actorUserId: unknown,
   options?: ShippingConfigServiceOptions
 ): Promise<ShippingMethodsListResult> {
-  const access = await verifyShippingConfigAccess(actorUserId, options);
-  if (!access.authorized) {
-    return { success: false, error: access.error };
+  try {
+    const access = await verifyShippingConfigAccess(actorUserId, options);
+    if (!access.authorized) {
+      return { success: false, error: access.error };
+    }
+
+    const db = getDbClient(options);
+    const [rows, storePickupInfo] = await Promise.all([
+      db.shippingMethod.findMany({
+        include: SHIPPING_METHOD_WITH_ZONES_INCLUDE,
+        orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
+      }),
+      readStorePickupInfo(db),
+    ]);
+
+    return {
+      success: true,
+      data: {
+        methods: rows.map(serializeShippingMethod),
+        storePickupInfo,
+      },
+    };
+  } catch (error: unknown) {
+    console.error("[ShippingConfigService] Error al listar métodos:", error);
+    return {
+      success: false,
+      error: "Ocurrió un error inesperado al cargar los métodos de envío.",
+    };
   }
-
-  const db = getDbClient(options);
-  const [rows, storePickupInfo] = await Promise.all([
-    db.shippingMethod.findMany({
-      include: SHIPPING_METHOD_WITH_ZONES_INCLUDE,
-      orderBy: [{ displayOrder: "asc" }, { createdAt: "asc" }],
-    }),
-    readStorePickupInfo(db),
-  ]);
-
-  return {
-    success: true,
-    data: {
-      methods: rows.map(serializeShippingMethod),
-      storePickupInfo,
-    },
-  };
 }
 
 export async function listGeorefProvincesAdminService(
   actorUserId: unknown,
   options?: ShippingConfigServiceOptions
 ): Promise<GeorefProvincesListResult> {
-  const access = await verifyShippingConfigAccess(actorUserId, options);
-  if (!access.authorized) {
-    return { success: false, error: access.error };
+  try {
+    const access = await verifyShippingConfigAccess(actorUserId, options);
+    if (!access.authorized) {
+      return { success: false, error: access.error };
+    }
+
+    const db = getDbClient(options);
+    const provinces = await db.georefProvince.findMany({
+      where: { active: true },
+      select: {
+        id: true,
+        name: true,
+        fullName: true,
+        isoId: true,
+      },
+      orderBy: { name: "asc" },
+    });
+
+    return { success: true, data: provinces };
+  } catch (error: unknown) {
+    console.error("[ShippingConfigService] Error al listar provincias:", error);
+    return {
+      success: false,
+      error: "Ocurrió un error inesperado al consultar las provincias del catálogo.",
+    };
   }
-
-  const db = getDbClient(options);
-  const provinces = await db.georefProvince.findMany({
-    where: { active: true },
-    select: {
-      id: true,
-      name: true,
-      fullName: true,
-      isoId: true,
-    },
-    orderBy: { name: "asc" },
-  });
-
-  return { success: true, data: provinces };
 }
 
 export async function listGeorefLocalitiesAdminService(
@@ -546,34 +562,42 @@ export async function listGeorefLocalitiesAdminService(
   input: ListGeorefLocalitiesInput,
   options?: ShippingConfigServiceOptions
 ): Promise<GeorefLocalitiesListResult> {
-  const access = await verifyShippingConfigAccess(actorUserId, options);
-  if (!access.authorized) {
-    return { success: false, error: access.error };
+  try {
+    const access = await verifyShippingConfigAccess(actorUserId, options);
+    if (!access.authorized) {
+      return { success: false, error: access.error };
+    }
+
+    const parsed = ListGeorefLocalitiesSchema.safeParse(input);
+    if (!parsed.success) {
+      const { firstMessage } = extractZodFieldErrors(parsed.error);
+      return { success: false, error: firstMessage };
+    }
+
+    const db = getDbClient(options);
+    const localities = await db.georefLocality.findMany({
+      where: {
+        provinceId: parsed.data.provinceId,
+        active: true,
+      },
+      select: {
+        id: true,
+        provinceId: true,
+        name: true,
+        category: true,
+        departmentName: true,
+      },
+      orderBy: [{ name: "asc" }, { departmentName: "asc" }],
+    });
+
+    return { success: true, data: localities };
+  } catch (error: unknown) {
+    console.error("[ShippingConfigService] Error al listar localidades:", error);
+    return {
+      success: false,
+      error: "Ocurrió un error inesperado al consultar las localidades del catálogo.",
+    };
   }
-
-  const parsed = ListGeorefLocalitiesSchema.safeParse(input);
-  if (!parsed.success) {
-    const { firstMessage } = extractZodFieldErrors(parsed.error);
-    return { success: false, error: firstMessage };
-  }
-
-  const db = getDbClient(options);
-  const localities = await db.georefLocality.findMany({
-    where: {
-      provinceId: parsed.data.provinceId,
-      active: true,
-    },
-    select: {
-      id: true,
-      provinceId: true,
-      name: true,
-      category: true,
-      departmentName: true,
-    },
-    orderBy: [{ name: "asc" }, { departmentName: "asc" }],
-  });
-
-  return { success: true, data: localities };
 }
 
 export async function createShippingMethodService(
@@ -581,20 +605,20 @@ export async function createShippingMethodService(
   input: CreateShippingMethodInput,
   options?: ShippingConfigServiceOptions
 ): Promise<ShippingMethodSingleResult> {
-  const access = await verifyShippingConfigAccess(actorUserId, options);
-  if (!access.authorized) {
-    return { success: false, error: access.error };
-  }
-
-  const parsed = ShippingMethodInputSchema.safeParse(input);
-  if (!parsed.success) {
-    const { firstMessage, fieldErrors } = extractZodFieldErrors(parsed.error);
-    return { success: false, error: firstMessage, fieldErrors };
-  }
-
-  const data = parsed.data;
-
   try {
+    const access = await verifyShippingConfigAccess(actorUserId, options);
+    if (!access.authorized) {
+      return { success: false, error: access.error };
+    }
+
+    const parsed = ShippingMethodInputSchema.safeParse(input);
+    if (!parsed.success) {
+      const { firstMessage, fieldErrors } = extractZodFieldErrors(parsed.error);
+      return { success: false, error: firstMessage, fieldErrors };
+    }
+
+    const data = parsed.data;
+
     const created = await runInTx(options, async (tx) => {
       const validatedEntries = await validateZoneEntriesAgainstCatalogTx(
         tx,
@@ -659,12 +683,10 @@ export async function createShippingMethodService(
         fieldErrors: error.fieldErrors,
       };
     }
+    console.error("[ShippingConfigService] Error al crear método:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "No se pudo crear el método de envío.",
+      error: "Ocurrió un error inesperado al crear el método de envío.",
     };
   }
 }
@@ -674,24 +696,24 @@ export async function updateShippingMethodService(
   input: UpdateShippingMethodInput,
   options?: ShippingConfigServiceOptions
 ): Promise<ShippingMethodSingleResult> {
-  const access = await verifyShippingConfigAccess(actorUserId, options);
-  if (!access.authorized) {
-    return { success: false, error: access.error };
-  }
-
-  const parsed = UpdateShippingMethodSchema.safeParse(input);
-  if (!parsed.success) {
-    const { firstMessage, fieldErrors } = extractZodFieldErrors(parsed.error);
-    return { success: false, error: firstMessage, fieldErrors };
-  }
-
-  const data = parsed.data;
-
   try {
+    const access = await verifyShippingConfigAccess(actorUserId, options);
+    if (!access.authorized) {
+      return { success: false, error: access.error };
+    }
+
+    const parsed = UpdateShippingMethodSchema.safeParse(input);
+    if (!parsed.success) {
+      const { firstMessage, fieldErrors } = extractZodFieldErrors(parsed.error);
+      return { success: false, error: firstMessage, fieldErrors };
+    }
+
+    const data = parsed.data;
+
     const updated = await runInTx(options, async (tx) => {
       const existing = await tx.shippingMethod.findUnique({
         where: { id: data.id },
-        select: { id: true, displayOrder: true },
+        select: { id: true, active: true, displayOrder: true },
       });
 
       if (!existing) {
@@ -711,7 +733,7 @@ export async function updateShippingMethodService(
         data: {
           name: data.name,
           description: data.description,
-          active: data.active,
+          active: data.active ?? existing.active,
           displayOrder: data.displayOrder ?? existing.displayOrder,
           type: data.type,
           price: new Prisma.Decimal(data.price),
@@ -760,12 +782,10 @@ export async function updateShippingMethodService(
         fieldErrors: error.fieldErrors,
       };
     }
+    console.error("[ShippingConfigService] Error al actualizar método:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "No se pudo actualizar el método de envío.",
+      error: "Ocurrió un error inesperado al actualizar el método de envío.",
     };
   }
 }
@@ -775,18 +795,18 @@ export async function toggleShippingMethodActiveService(
   input: ToggleShippingMethodActiveInput,
   options?: ShippingConfigServiceOptions
 ): Promise<ShippingMethodSingleResult> {
-  const access = await verifyShippingConfigAccess(actorUserId, options);
-  if (!access.authorized) {
-    return { success: false, error: access.error };
-  }
-
-  const parsed = ToggleShippingMethodActiveSchema.safeParse(input);
-  if (!parsed.success) {
-    const { firstMessage, fieldErrors } = extractZodFieldErrors(parsed.error);
-    return { success: false, error: firstMessage, fieldErrors };
-  }
-
   try {
+    const access = await verifyShippingConfigAccess(actorUserId, options);
+    if (!access.authorized) {
+      return { success: false, error: access.error };
+    }
+
+    const parsed = ToggleShippingMethodActiveSchema.safeParse(input);
+    if (!parsed.success) {
+      const { firstMessage, fieldErrors } = extractZodFieldErrors(parsed.error);
+      return { success: false, error: firstMessage, fieldErrors };
+    }
+
     const updated = await runInTx(options, async (tx) => {
       const existing = await tx.shippingMethod.findUnique({
         where: { id: parsed.data.id },
@@ -813,12 +833,13 @@ export async function toggleShippingMethodActiveService(
     if (error instanceof ShippingDomainValidationError) {
       return { success: false, error: error.message };
     }
+    console.error(
+      "[ShippingConfigService] Error al cambiar estado del método:",
+      error
+    );
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "No se pudo cambiar el estado del método de envío.",
+      error: "Ocurrió un error inesperado al cambiar el estado del método de envío.",
     };
   }
 }
@@ -828,64 +849,72 @@ export async function deleteShippingMethodService(
   input: DeleteShippingMethodInput,
   options?: ShippingConfigServiceOptions
 ): Promise<ShippingMethodDeleteResult> {
-  const access = await verifyShippingConfigAccess(actorUserId, options);
-  if (!access.authorized) {
-    return { success: false, error: access.error };
-  }
+  try {
+    const access = await verifyShippingConfigAccess(actorUserId, options);
+    if (!access.authorized) {
+      return { success: false, error: access.error };
+    }
 
-  const parsed = DeleteShippingMethodSchema.safeParse(input);
-  if (!parsed.success) {
-    const { firstMessage } = extractZodFieldErrors(parsed.error);
-    return { success: false, error: firstMessage };
-  }
+    const parsed = DeleteShippingMethodSchema.safeParse(input);
+    if (!parsed.success) {
+      const { firstMessage } = extractZodFieldErrors(parsed.error);
+      return { success: false, error: firstMessage };
+    }
 
-  return runInTx(options, async (tx) => {
-    const existing = await tx.shippingMethod.findUnique({
-      where: { id: parsed.data.id },
-      select: {
-        id: true,
-        name: true,
-        systemKey: true,
-        _count: { select: { sales: true } },
-      },
+    return await runInTx(options, async (tx) => {
+      const existing = await tx.shippingMethod.findUnique({
+        where: { id: parsed.data.id },
+        select: {
+          id: true,
+          name: true,
+          systemKey: true,
+          _count: { select: { sales: true } },
+        },
+      });
+
+      if (!existing) {
+        return {
+          success: false,
+          error: "El método de envío indicado no existe.",
+        };
+      }
+
+      if (existing.systemKey !== null) {
+        return {
+          success: false,
+          isSystemMethod: true,
+          ordersCount: existing._count.sales,
+          error:
+            "Este es un método de envío base del sistema y no puede eliminarse físicamente. Podés desactivarlo para ocultarlo del checkout.",
+        };
+      }
+
+      if (existing._count.sales > 0) {
+        return {
+          success: false,
+          hasAssociatedOrders: true,
+          ordersCount: existing._count.sales,
+          error:
+            "Este método tiene pedidos asociados y no puede eliminarse físicamente. Podés desactivarlo para que deje de ofrecerse en el checkout.",
+        };
+      }
+
+      await tx.shippingMethod.delete({
+        where: { id: existing.id },
+      });
+
+      return {
+        success: true,
+        deletedId: existing.id,
+      };
     });
-
-    if (!existing) {
-      return {
-        success: false,
-        error: "El método de envío indicado no existe.",
-      };
-    }
-
-    if (existing.systemKey !== null) {
-      return {
-        success: false,
-        isSystemMethod: true,
-        ordersCount: existing._count.sales,
-        error:
-          "Este es un método de envío base del sistema y no puede eliminarse físicamente. Podés desactivarlo para ocultarlo del checkout.",
-      };
-    }
-
-    if (existing._count.sales > 0) {
-      return {
-        success: false,
-        hasAssociatedOrders: true,
-        ordersCount: existing._count.sales,
-        error:
-          "Este método tiene pedidos asociados y no puede eliminarse físicamente. Podés desactivarlo para que deje de ofrecerse en el checkout.",
-      };
-    }
-
-    await tx.shippingMethod.delete({
-      where: { id: existing.id },
-    });
-
+  } catch (error: unknown) {
+    console.error("[ShippingConfigService] Error al eliminar método:", error);
     return {
-      success: true,
-      deletedId: existing.id,
+      success: false,
+      error: "Ocurrió un error inesperado al eliminar el método de envío.",
     };
-  });
+  }
 }
 
 export async function reorderShippingMethodsService(
@@ -893,18 +922,18 @@ export async function reorderShippingMethodsService(
   input: ReorderShippingMethodsInput,
   options?: ShippingConfigServiceOptions
 ): Promise<ShippingMethodsListResult> {
-  const access = await verifyShippingConfigAccess(actorUserId, options);
-  if (!access.authorized) {
-    return { success: false, error: access.error };
-  }
-
-  const parsed = ReorderShippingMethodsSchema.safeParse(input);
-  if (!parsed.success) {
-    const { firstMessage } = extractZodFieldErrors(parsed.error);
-    return { success: false, error: firstMessage };
-  }
-
   try {
+    const access = await verifyShippingConfigAccess(actorUserId, options);
+    if (!access.authorized) {
+      return { success: false, error: access.error };
+    }
+
+    const parsed = ReorderShippingMethodsSchema.safeParse(input);
+    if (!parsed.success) {
+      const { firstMessage } = extractZodFieldErrors(parsed.error);
+      return { success: false, error: firstMessage };
+    }
+
     const result = await runInTx(options, async (tx) => {
       const requestedIds = parsed.data.items.map((i) => i.id);
       const uniqueIds = new Set(requestedIds);
@@ -951,12 +980,10 @@ export async function reorderShippingMethodsService(
     if (error instanceof ShippingDomainValidationError) {
       return { success: false, error: error.message };
     }
+    console.error("[ShippingConfigService] Error al reordenar métodos:", error);
     return {
       success: false,
-      error:
-        error instanceof Error
-          ? error.message
-          : "No se pudo reordenar los métodos de envío.",
+      error: "Ocurrió un error inesperado al reordenar los métodos de envío.",
     };
   }
 }
