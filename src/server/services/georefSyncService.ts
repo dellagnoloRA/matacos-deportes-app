@@ -517,6 +517,16 @@ export async function syncGeorefCatalogFromCsv(
   );
 }
 
+export class GeorefRemoteSourceError extends Error {
+  readonly causeSummary: string;
+
+  constructor(message: string, causeSummary: string) {
+    super(message);
+    this.name = "GeorefRemoteSourceError";
+    this.causeSummary = causeSummary;
+  }
+}
+
 function isTimeoutAbortError(error: unknown, signal: AbortSignal): boolean {
   if (error instanceof Error && error.name === "TimeoutError") {
     return true;
@@ -549,19 +559,28 @@ async function fetchCsvText(
   try {
     response = await fetcher(url, { signal });
   } catch (error: unknown) {
-    const detail = isTimeoutAbortError(error, signal)
+    const isTimeout = isTimeoutAbortError(error, signal);
+    const detail = isTimeout
       ? `tiempo límite excedido (${timeoutMs} ms)`
       : error instanceof Error
         ? error.message
         : String(error);
-    throw new Error(
-      `No se pudo descargar ${label} desde ${url}: ${detail}. Catálogo sin modificaciones.`
+    const causeSummary = isTimeout
+      ? `tiempo agotado (${timeoutMs} ms) al descargar ${label}`
+      : `error de red al descargar ${label}: ${detail}`;
+    throw new GeorefRemoteSourceError(
+      `No se pudo descargar ${label} desde ${url}: ${detail}. Catálogo sin modificaciones.`,
+      causeSummary
     );
   }
 
   if (!response.ok) {
-    throw new Error(
-      `Error HTTP ${response.status} (${response.statusText}) al descargar ${label} desde ${url}. Catálogo sin modificaciones.`
+    const statusDetail = response.statusText
+      ? `HTTP ${response.status} (${response.statusText})`
+      : `HTTP ${response.status}`;
+    throw new GeorefRemoteSourceError(
+      `Error HTTP ${response.status} (${response.statusText}) al descargar ${label} desde ${url}. Catálogo sin modificaciones.`,
+      `${statusDetail} al descargar ${label}`
     );
   }
 
@@ -569,19 +588,25 @@ async function fetchCsvText(
   try {
     body = await response.text();
   } catch (error: unknown) {
-    const detail = isTimeoutAbortError(error, signal)
+    const isTimeout = isTimeoutAbortError(error, signal);
+    const detail = isTimeout
       ? `tiempo límite excedido (${timeoutMs} ms)`
       : error instanceof Error
         ? error.message
         : String(error);
-    throw new Error(
-      `No se pudo descargar ${label} desde ${url}: ${detail}. Catálogo sin modificaciones.`
+    const causeSummary = isTimeout
+      ? `tiempo agotado (${timeoutMs} ms) al leer ${label}`
+      : `error de red al leer ${label}: ${detail}`;
+    throw new GeorefRemoteSourceError(
+      `No se pudo descargar ${label} desde ${url}: ${detail}. Catálogo sin modificaciones.`,
+      causeSummary
     );
   }
 
   if (body.trim().length === 0) {
-    throw new Error(
-      `La descarga de ${label} desde ${url} devolvió una respuesta vacía. Catálogo sin modificaciones.`
+    throw new GeorefRemoteSourceError(
+      `La descarga de ${label} desde ${url} devolvió una respuesta vacía. Catálogo sin modificaciones.`,
+      `cuerpo vacío en ${label}`
     );
   }
 
@@ -600,8 +625,12 @@ const defaultFetcher: GeorefCsvFetcher = (url, init) =>
 export async function syncGeorefCatalog(
   options: SyncGeorefCatalogOptions = {}
 ): Promise<SyncGeorefCatalogResult> {
+  const startedAtMs = Date.now();
   const fetcher = options.fetcher ?? defaultFetcher;
   const fetchTimeoutMs = options.fetchTimeoutMs ?? DEFAULT_FETCH_TIMEOUT_MS;
+  const syncedAt = options.syncedAt ?? new Date();
+  const force = options.force ?? false;
+  const batchSize = options.batchSize ?? DEFAULT_BATCH_SIZE;
 
   const [provincesCsv, localitiesCsv] = await Promise.all([
     fetchCsvText(
@@ -618,13 +647,41 @@ export async function syncGeorefCatalog(
     ),
   ]);
 
-  return syncGeorefCatalogFromCsv(provincesCsv, localitiesCsv, {
-    tx: options.tx,
-    force: options.force,
-    syncedAt: options.syncedAt,
-    batchSize: options.batchSize,
-    onStageCompleted: options.onStageCompleted,
-  });
+  let provinces: GeorefProvinceRecord[];
+  let localities: GeorefLocalityRecord[];
+  try {
+    provinces = parseGeorefProvincesCsv(provincesCsv);
+    const validProvinceIds = new Set(provinces.map((p) => p.id));
+    localities = parseGeorefLocalitiesCsv(localitiesCsv, validProvinceIds);
+  } catch (error: unknown) {
+    const detail = error instanceof Error ? error.message : String(error);
+    throw new GeorefRemoteSourceError(detail, `CSV inválido: ${detail}`);
+  }
+
+  if (options.tx) {
+    return applyGeorefSyncInTx(options.tx, provinces, localities, {
+      force,
+      syncedAt,
+      batchSize,
+      startedAtMs,
+      onStageCompleted: options.onStageCompleted,
+    });
+  }
+
+  return prisma.$transaction(
+    (tx) =>
+      applyGeorefSyncInTx(tx, provinces, localities, {
+        force,
+        syncedAt,
+        batchSize,
+        startedAtMs,
+        onStageCompleted: options.onStageCompleted,
+      }),
+    {
+      maxWait: DEFAULT_TX_MAX_WAIT_MS,
+      timeout: DEFAULT_TX_TIMEOUT_MS,
+    }
+  );
 }
 
 export interface GeorefSnapshotMetadata {
@@ -649,6 +706,7 @@ export interface SyncGeorefCatalogFromLocalOptions
 export interface BootstrapLogger {
   info: (message: string) => void;
   warn: (message: string) => void;
+  error?: (message: string) => void;
 }
 
 export interface BootstrapGeorefCatalogOptions extends SyncGeorefCatalogOptions {
@@ -748,19 +806,24 @@ export function resolveBootstrapFetchTimeoutMs(overrideMs?: number): number {
 const defaultBootstrapLogger: BootstrapLogger = {
   info: (message) => console.log(message),
   warn: (message) => console.warn(message),
+  error: (message) => console.error(message),
 };
 
 /**
  * Inicialización de arranque para el catálogo Georef:
  * - Si el catálogo ya tiene provincias y localidades: no hace ninguna llamada externa.
- * - Si está vacío: intenta descargar de Georef 2.1 con timeout corto; si falla o no hay
- *   internet, carga desde la copia oficial guardada y deja una [ADVERTENCIA] en el log.
+ * - Si está vacío: intenta descargar de Georef 2.1 con timeout corto.
+ *   - Ante cualquier falla del origen remoto (red, timeout, HTTP 4xx/5xx, cuerpo vacío,
+ *     CSV/Zod inválido), carga la copia oficial local y registra [ADVERTENCIA] con la causa real.
+ *   - Ante errores de base de datos, registra [ERROR] con el motivo real, NO reintenta
+ *     con la copia local y relanza el error.
  */
 export async function bootstrapGeorefCatalog(
   options: BootstrapGeorefCatalogOptions = {}
 ): Promise<BootstrapGeorefCatalogResult> {
   const db = options.tx ?? prisma;
   const logger = options.logger ?? defaultBootstrapLogger;
+  const logError = logger.error ?? defaultBootstrapLogger.error!;
   const snapshotDir = options.snapshotDir ?? DEFAULT_GEOREF_SNAPSHOT_DIR;
 
   const [existingProvincesCount, existingLocalitiesCount] = await Promise.all([
@@ -793,7 +856,15 @@ export async function bootstrapGeorefCatalog(
     });
     return { source: "remote", result };
   } catch (error: unknown) {
-    const remoteError = error instanceof Error ? error.message : String(error);
+    if (!(error instanceof GeorefRemoteSourceError)) {
+      const dbReason = error instanceof Error ? error.message : String(error);
+      logError(
+        `[ERROR] Error de base de datos al inicializar el catálogo Georef (${dbReason}). No se reintentará con la copia local.`
+      );
+      throw error;
+    }
+
+    const remoteError = error.message;
     const metadata = await readGeorefSnapshotMetadata(snapshotDir);
     const snapshotDownloadedAt = metadata?.downloadedAt ?? null;
     const dateNote = snapshotDownloadedAt
@@ -801,7 +872,7 @@ export async function bootstrapGeorefCatalog(
       : "fecha de copia no disponible";
 
     logger.warn(
-      `[ADVERTENCIA] No se pudo descargar Georef 2.1 desde internet (${remoteError}). Se cargará el catálogo desde la copia oficial local (${dateNote}).`
+      `[ADVERTENCIA] Origen remoto Georef 2.1 falló (${error.causeSummary}). Se cargará el catálogo desde la copia oficial local (${dateNote}).`
     );
 
     const result = await syncGeorefCatalogFromLocalFiles({

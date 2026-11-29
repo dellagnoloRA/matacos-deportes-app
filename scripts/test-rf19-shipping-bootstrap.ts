@@ -1,5 +1,5 @@
 import crypto from "crypto";
-import { execFileSync, execSync } from "child_process";
+import { execFileSync, execSync, spawnSync } from "child_process";
 import fs from "fs/promises";
 import os from "os";
 import path from "path";
@@ -452,7 +452,8 @@ async function runRf19ShippingBootstrapTests() {
       const hasWarningTag = warnings.some(
         (w) =>
           w.includes("[ADVERTENCIA]") &&
-          w.includes("2026-11-28T20:00:00-03:00")
+          w.includes("2026-11-28T20:00:00-03:00") &&
+          w.includes("ENOTFOUND")
       );
 
       assert(
@@ -461,12 +462,12 @@ async function runRf19ShippingBootstrapTests() {
           hasWarningTag &&
           res.shipping.createdCount === 2 &&
           res.shipping.skippedCount === 0,
-        "Base vacía + sin internet: carga copia local, deja [ADVERTENCIA] con fecha del respaldo y siembra ambos métodos",
+        "Base vacía + sin internet: carga copia local, deja [ADVERTENCIA] con causa real y fecha del respaldo, y siembra ambos métodos",
         JSON.stringify({ res, fetcherCalls, warnings })
       );
     });
 
-    // 3c. Base vacía + timeout corto excedido -> fallback a copia local + [ADVERTENCIA]
+    // 3c. Base vacía + timeout corto excedido -> fallback a copia local + [ADVERTENCIA] con causa real
     await runInRolledBackTx(async (tx) => {
       await emptyGeorefAndShippingInTx(tx);
       const warnings: string[] = [];
@@ -507,10 +508,161 @@ async function runRf19ShippingBootstrapTests() {
       assert(
         res.georef.source === "local_snapshot" &&
           elapsedMs < 3000 &&
-          warnings.some((w) => w.includes("[ADVERTENCIA]")) &&
+          warnings.some(
+            (w) =>
+              w.includes("[ADVERTENCIA]") &&
+              (w.includes("tiempo agotado") || w.includes("tiempo límite excedido"))
+          ) &&
           res.shipping.createdCount === 2,
-        "Base vacía + Georef lento: respeta el timeout corto, hace fallback local con [ADVERTENCIA] y siembra métodos",
+        "Base vacía + Georef lento: respeta el timeout corto, hace fallback local con [ADVERTENCIA] indicando tiempo agotado y siembra métodos",
         JSON.stringify({ res, elapsedMs, warnings })
+      );
+    });
+
+    // 3d-bis (Obs a.1). Base vacía + Georef responde HTTP 404 -> fallback a copia local y [ADVERTENCIA] indica HTTP 404
+    await runInRolledBackTx(async (tx) => {
+      await emptyGeorefAndShippingInTx(tx);
+      const warnings: string[] = [];
+      const errors: string[] = [];
+
+      const http404Fetcher: GeorefCsvFetcher = async () => ({
+        ok: false,
+        status: 404,
+        statusText: "Not Found",
+        text: async () => "Not Found",
+      });
+
+      const res = await bootstrapGeorefAndShipping({
+        tx,
+        fetcher: http404Fetcher,
+        snapshotDir: tmpFixtureSnapshot,
+        logger: {
+          info: () => {},
+          warn: (msg) => warnings.push(msg),
+          error: (msg) => errors.push(msg),
+        },
+      });
+
+      const hasHttp404RealCause = warnings.some(
+        (w) =>
+          w.includes("[ADVERTENCIA]") &&
+          w.includes("HTTP 404") &&
+          !w.includes("No se pudo descargar Georef 2.1 desde internet")
+      );
+
+      assert(
+        res.georef.source === "local_snapshot" &&
+          hasHttp404RealCause &&
+          errors.length === 0 &&
+          res.shipping.createdCount === 2,
+        "Obs (a) HTTP 404: carga copia local y [ADVERTENCIA] informa la causa real ('HTTP 404') sin mensaje genérico de red",
+        JSON.stringify({ res, warnings, errors })
+      );
+    });
+
+    // 3e (Obs a.2). Base vacía + CSV que parsea bien pero NO pasa validación Zod -> fallback a copia local y [ADVERTENCIA] indica CSV inválido + detalle
+    await runInRolledBackTx(async (tx) => {
+      await emptyGeorefAndShippingInTx(tx);
+      const warnings: string[] = [];
+      const errors: string[] = [];
+
+      // CSV bien formado con todos los encabezados obligatorios, pero con nombre vacío en línea 2 (falla Zod)
+      const invalidValidatedProvincesCsv = [
+        "id,nombre,nombre_completo,iso_id",
+        "34,,Provincia de Formosa,AR-P",
+      ].join("\n");
+
+      const invalidCsvFetcher: GeorefCsvFetcher = async (url) => ({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        text: async () =>
+          url.includes("provincias")
+            ? invalidValidatedProvincesCsv
+            : fixtureLocalitiesCsv,
+      });
+
+      const res = await bootstrapGeorefAndShipping({
+        tx,
+        fetcher: invalidCsvFetcher,
+        snapshotDir: tmpFixtureSnapshot,
+        logger: {
+          info: () => {},
+          warn: (msg) => warnings.push(msg),
+          error: (msg) => errors.push(msg),
+        },
+      });
+
+      const hasCsvValidationRealCause = warnings.some(
+        (w) =>
+          w.includes("[ADVERTENCIA]") &&
+          w.includes("CSV inválido:") &&
+          w.includes("línea 2") &&
+          !w.includes("No se pudo descargar Georef 2.1 desde internet")
+      );
+
+      assert(
+        res.georef.source === "local_snapshot" &&
+          hasCsvValidationRealCause &&
+          errors.length === 0 &&
+          res.shipping.createdCount === 2,
+        "Obs (a) CSV que parsea pero no valida: carga copia local y [ADVERTENCIA] indica 'CSV inválido: <detalle>'",
+        JSON.stringify({ res, warnings, errors })
+      );
+    });
+
+    // 3f (Obs a.3). Base vacía + error de base de datos simulado -> [ERROR] con motivo real, NO reintenta con copia local y relanza
+    await runInRolledBackTx(async (tx) => {
+      await emptyGeorefAndShippingInTx(tx);
+      const warnings: string[] = [];
+      const errors: string[] = [];
+      let stageCalls = 0;
+
+      const okFetcher: GeorefCsvFetcher = async (url) => ({
+        ok: true,
+        status: 200,
+        statusText: "OK",
+        text: async () =>
+          url.includes("provincias") ? fixtureProvincesCsv : fixtureLocalitiesCsv,
+      });
+
+      let thrownMessage = "";
+      try {
+        await bootstrapGeorefAndShipping({
+          tx,
+          fetcher: okFetcher,
+          snapshotDir: tmpFixtureSnapshot,
+          onStageCompleted: async (stage) => {
+            stageCalls++;
+            if (stage === "provinces_upserted") {
+              throw new Error(
+                "Error simulado de PostgreSQL: connection terminated unexpectedly"
+              );
+            }
+          },
+          logger: {
+            info: () => {},
+            warn: (msg) => warnings.push(msg),
+            error: (msg) => errors.push(msg),
+          },
+        });
+      } catch (err: unknown) {
+        thrownMessage = err instanceof Error ? err.message : String(err);
+      }
+
+      const loggedRealDbError = errors.some(
+        (e) =>
+          e.includes("[ERROR]") &&
+          e.includes("connection terminated unexpectedly")
+      );
+
+      assert(
+        thrownMessage.includes("connection terminated unexpectedly") &&
+          stageCalls === 1 &&
+          warnings.length === 0 &&
+          loggedRealDbError,
+        "Obs (a) Error de BD simulado: registra [ERROR] con motivo real, NO reintenta con copia local (stageCalls=1) y relanza",
+        JSON.stringify({ thrownMessage, stageCalls, warnings, errors })
       );
     });
 
@@ -652,6 +804,98 @@ async function runRf19ShippingBootstrapTests() {
         hasNonBlockingGuard,
       "docker-entrypoint.sh ejecuta bootstrap tras migrate deploy y nunca bloquea `exec node server.js`",
       JSON.stringify({ migratePos, bootstrapPos, serverPos, hasNonBlockingGuard })
+    );
+
+    // 4b (Obs b). Prueba de comportamiento real del entrypoint cuando bootstrap-shipping.js falla (DATABASE_URL inaccesible)
+    const unreachableDbUrl =
+      "postgresql://matacos:matacos@127.0.0.1:59999/matacos_unreachable?connect_timeout=1";
+    const failingBootstrapRun = spawnSync(
+      process.execPath,
+      [compiledEntryPath],
+      {
+        cwd: process.cwd(),
+        env: { ...process.env, DATABASE_URL: unreachableDbUrl },
+        encoding: "utf-8",
+        timeout: 15_000,
+      }
+    );
+
+    assert(
+      failingBootstrapRun.status !== 0 &&
+        failingBootstrapRun.status !== null &&
+        `${failingBootstrapRun.stderr ?? ""}${failingBootstrapRun.stdout ?? ""}`.includes(
+          "[ERROR]"
+        ),
+      "Obs (b) bootstrap-shipping.js falla con código distinto de 0 y log [ERROR] ante DATABASE_URL en puerto inaccesible",
+      JSON.stringify({
+        status: failingBootstrapRun.status,
+        stderr: failingBootstrapRun.stderr?.trim(),
+        stdout: failingBootstrapRun.stdout?.trim(),
+      })
+    );
+
+    // Extraer el bloque exacto `if ! node ./dist/bootstrap/scripts/bootstrap-shipping.js; then ... fi` de docker-entrypoint.sh
+    const guardMatch = entrypointContent
+      .replace(/\r\n/g, "\n")
+      .match(
+        /if ! node \.\/dist\/bootstrap\/scripts\/bootstrap-shipping\.js; then[\s\S]*?^fi$/m
+      );
+    const extractedGuard = guardMatch?.[0] ?? "";
+
+    // Resolver ejecutable POSIX sh (en Windows usa Git Bash sh.exe; en Linux/macOS usa sh)
+    const shCandidates =
+      process.platform === "win32"
+        ? [
+            "C:\\Program Files\\Git\\bin\\sh.exe",
+            "C:\\Program Files\\Git\\usr\\bin\\sh.exe",
+            "sh",
+          ]
+        : ["/bin/sh", "sh"];
+    let shExecutable: string | null = null;
+    for (const candidate of shCandidates) {
+      if (candidate === "sh") {
+        shExecutable = candidate;
+        break;
+      }
+      try {
+        await fs.access(candidate);
+        shExecutable = candidate;
+        break;
+      } catch {
+        // continuar con siguiente candidato
+      }
+    }
+
+    const entrypointGuardScript = [
+      "set -e",
+      extractedGuard,
+      'echo "__NEXT_COMMAND_EXECUTED__"',
+    ].join("\n");
+
+    const guardedRun = shExecutable
+      ? spawnSync(shExecutable, ["-c", entrypointGuardScript], {
+          cwd: process.cwd(),
+          env: { ...process.env, DATABASE_URL: unreachableDbUrl },
+          encoding: "utf-8",
+          timeout: 15_000,
+        })
+      : null;
+
+    const guardedOutput = `${guardedRun?.stdout ?? ""}\n${guardedRun?.stderr ?? ""}`;
+    assert(
+      extractedGuard.length > 0 &&
+        guardedRun !== null &&
+        guardedRun.status === 0 &&
+        guardedOutput.includes("[ADVERTENCIA]") &&
+        guardedOutput.includes("__NEXT_COMMAND_EXECUTED__"),
+      "Obs (b) Protección `if ! node ...; then ... fi` de docker-entrypoint.sh bajo `set -e` continúa con el comando testigo y termina en 0",
+      JSON.stringify({
+        shExecutable,
+        extractedGuardFound: extractedGuard.length > 0,
+        status: guardedRun?.status ?? null,
+        stdout: guardedRun?.stdout?.trim(),
+        stderr: guardedRun?.stderr?.trim(),
+      })
     );
 
     // =========================================================================
