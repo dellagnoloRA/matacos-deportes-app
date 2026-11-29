@@ -122,6 +122,21 @@ const SUITES = [
     rf: "RF-19 (Parte 3a)",
     script: "scripts/test-rf19-shipping-admin.ts",
   },
+  {
+    name: "Cancelación Web desde PENDIENTE_VERIFICACION y Stock",
+    rf: "RF-19 (Grupo 0)",
+    script: "scripts/test-rf19-web-cancellation-stock.ts",
+  },
+  {
+    name: "Cotización de Envíos y Validación de Destino Georef",
+    rf: "RF-19 (Parte 4a-B)",
+    script: "scripts/test-rf19-shipping-quote.ts",
+  },
+  {
+    name: "Creación de Pedido RF-19, Snapshot y Totales MP",
+    rf: "RF-19 (Parte 4a-C)",
+    script: "scripts/test-rf19-shipping-checkout.ts",
+  },
 ];
 
 async function main() {

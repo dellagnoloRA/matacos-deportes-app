@@ -15,6 +15,10 @@ import {
   sendOrderConfirmationEmail,
   sendOrderRefundNotificationEmail,
 } from "@/lib/emailService";
+import {
+  buildMercadoPagoPayerAddress,
+  buildMercadoPagoPreferencePricing,
+} from "@/server/services/mercadopagoPayload";
 
 export interface PreferenceCreatedResult {
   preferenceId: string;
@@ -101,30 +105,10 @@ export async function createMercadoPagoPreference(
       });
     }
 
-    // 3. Mapear artículos para el payload de Checkout Pro
-    const items = sale.items.map((item) => {
-      const productName = item.variant.product.name;
-      const variantDesc = `Talle ${item.variant.size} - Color ${item.variant.color}`;
-      return {
-        id: item.variantId,
-        title: `${productName} (${variantDesc})`,
-        quantity: item.quantity,
-        unit_price: Number(item.unitPrice),
-        currency_id: "ARS",
-      };
-    });
+    // 3 y 4. Mapear artículos (con descuentos aplicados) y costo de envío para Checkout Pro
+    const { items, shipments } = buildMercadoPagoPreferencePricing(sale);
 
-    // 4. Mapear costo de envío (si aplica)
-    const shippingCost = Number(sale.shippingCost || 0);
-    const shipments =
-      shippingCost > 0
-        ? {
-            cost: shippingCost,
-            mode: "not_specified" as const,
-          }
-        : undefined;
-
-    // 5. Configurar datos del comprador (Payer)
+    // 5. Configurar datos del comprador (Payer) — zip_code solo con los 4 dígitos del CP
     const nameParts = (sale.customerName || "Cliente Web").trim().split(/\s+/);
     const firstName = nameParts[0] || "Cliente";
     const lastName = nameParts.slice(1).join(" ") || "General";
@@ -144,12 +128,7 @@ export async function createMercadoPagoPreference(
             number: sale.customerPhone.replace(/\D/g, ""),
           }
         : undefined,
-      address: sale.shippingAddress
-        ? {
-            street_name: sale.shippingAddress,
-            zip_code: sale.shippingPostalCode || undefined,
-          }
-        : undefined,
+      address: buildMercadoPagoPayerAddress(sale),
     };
 
     // 6. Configurar URLs de retorno y webhooks

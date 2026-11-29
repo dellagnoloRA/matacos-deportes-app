@@ -1,11 +1,9 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { resolveEffectiveProductPromo } from "@/server/services/landingService";
 import { Prisma } from "@prisma/client";
 import {
   ValidateCartItemsSchema,
-  GuestCheckoutSchema,
   CartItemInput,
   GuestCheckoutInput,
   ShippingMethod,
@@ -13,8 +11,7 @@ import {
 import { WEB_ORDER_RESERVATION_MINUTES } from "@/types/ecommerce";
 import { revalidateEcommerceCatalogCache } from "./catalogActions";
 import { formatCurrency } from "@/lib/utils";
-import { formatCheckoutContingencyWhatsAppUrl } from "@/lib/whatsapp";
-import { companyConfig, getShippingConfig } from "@/config/company";
+import { companyConfig } from "@/config/company";
 import { logLegalConsentHelper } from "./legalActions";
 import {
   ProcessWebOrderPaymentSchema,
@@ -26,6 +23,19 @@ import { mpClient, Payment, isMercadoPagoConfigured } from "@/lib/mercadopago";
 import { listActiveInstallmentPlansService } from "@/server/services/installmentService";
 import { calculateInstallmentPlanAmounts } from "@/schemas/installment";
 import { sendOrderConfirmationEmail } from "@/lib/emailService";
+import { resolveEffectiveVariantPricing } from "@/server/services/shippingConfigService";
+import {
+  createGuestOrderService,
+  type CreateGuestOrderResult,
+  type GuestOrderCreatedResult,
+  type GuestOrderItemSummary,
+} from "@/server/services/checkoutOrderService";
+
+export type {
+  CreateGuestOrderResult,
+  GuestOrderCreatedResult,
+  GuestOrderItemSummary,
+};
 
 /**
  * Mapeo de códigos de rechazo oficiales de Mercado Pago a mensajes amigables para el comprador
@@ -60,17 +70,6 @@ function getMercadoPagoRejectionMessage(statusDetail?: string): string {
  */
 
 
-/**
- * Tarifas logísticas de referencia (Saavedra 241, Formosa Capital)
- */
-const DEFAULT_SHIPPING_COSTS: Record<ShippingMethod, number> = {
-  RETIRO_LOCAL: 0,
-  CADETERIA_FORMOSA: 2500,
-  CORREO_ARGENTINO: 7500,
-  CORREO_ARGENTINO_DOMICILIO: 7500,
-  CORREO_ARGENTINO_SUCURSAL: 5500,
-};
-
 export interface ValidatedCartItem {
   variantId: string;
   productId: string | null;
@@ -102,56 +101,6 @@ export interface CartValidationResult {
   totalItemsCount: number;
 }
 
-export interface GuestOrderItemSummary {
-  variantId: string;
-  productId: string;
-  productName: string;
-  size: string;
-  color: string;
-  sku: string;
-  quantity: number;
-  originalPrice?: number;
-  discount?: number;
-  unitPrice: number;
-  subtotal: number;
-}
-
-export interface GuestOrderCreatedResult {
-  saleId: string;
-  orderCode: string; // Ej: WEB-2026-0001
-  status: "PENDIENTE_PAGO";
-  channel: "WEB";
-  customer: {
-    name: string;
-    dni: string;
-    email: string;
-    phone: string;
-    isGuest: boolean;
-  };
-  shipping: {
-    method: ShippingMethod;
-    address: string;
-    city: string;
-    postalCode: string;
-    cost: number;
-  };
-  totals: {
-    subtotalProducts: number;
-    subtotalGross?: number;
-    discount?: number;
-    shippingCost: number;
-    total: number;
-    totalFormatted: string;
-  };
-  items: GuestOrderItemSummary[];
-  reservation: {
-    expiresAt: string;
-    expirationMinutes: number;
-  };
-  whatsappContingencyUrl: string;
-  createdAt: string;
-}
-
 export interface ReleaseExpiredOrdersResult {
   releasedOrdersCount: number;
   releasedUnitsCount: number;
@@ -180,54 +129,6 @@ function serialize<T>(data: T): T {
       return value;
     })
   );
-}
-
-/**
- * Obtiene el año actual en la zona horaria oficial America/Argentina/Buenos_Aires
- */
-function getCurrentArgentinaYear(): number {
-  const formatted = new Intl.DateTimeFormat("es-AR", {
-    year: "numeric",
-    timeZone: "America/Argentina/Buenos_Aires",
-  }).format(new Date());
-  return parseInt(formatted, 10) || new Date().getFullYear();
-}
-
-/**
- * Genera el próximo código correlativo anual para órdenes web (ej: WEB-2026-0001)
- * Se ejecuta dentro de la transacción de creación de la orden.
- */
-async function generateNextWebOrderCode(
-  tx: Prisma.TransactionClient
-): Promise<string> {
-  const year = getCurrentArgentinaYear();
-  const prefix = `WEB-${year}-`;
-
-  const lastWebOrder = await tx.sale.findFirst({
-    where: {
-      channel: "WEB",
-      invoiceNumber: {
-        startsWith: prefix,
-      },
-    },
-    orderBy: {
-      invoiceNumber: "desc",
-    },
-    select: {
-      invoiceNumber: true,
-    },
-  });
-
-  let nextSequence = 1;
-  if (lastWebOrder?.invoiceNumber) {
-    const suffix = lastWebOrder.invoiceNumber.replace(prefix, "");
-    const parsed = parseInt(suffix, 10);
-    if (!isNaN(parsed) && parsed >= 1) {
-      nextSequence = parsed + 1;
-    }
-  }
-
-  return `${prefix}${String(nextSequence).padStart(4, "0")}`;
 }
 
 /**
@@ -490,17 +391,9 @@ export async function validateCartItems(
       }
 
       const now = new Date();
-      const promo = resolveEffectiveProductPromo(dbVariant.product, now);
-      const listPrice =
-        dbVariant.price !== null
-          ? Number(dbVariant.price)
-          : Number(dbVariant.product.price);
-
-      let currentUnitPrice = listPrice;
-      if (promo.isPromoActive && promo.discountPercentage) {
-        const vDisc = Math.round(((listPrice * promo.discountPercentage) / 100) * 100) / 100;
-        currentUnitPrice = Math.max(0, Math.round((listPrice - vDisc) * 100) / 100);
-      }
+      const pricing = resolveEffectiveVariantPricing(dbVariant, now);
+      const listPrice = pricing.listPrice;
+      const currentUnitPrice = pricing.finalUnitPrice;
 
       const priceChanged =
         reqInfo.expectedUnitPrice !== undefined &&
@@ -538,8 +431,8 @@ export async function validateCartItems(
         hasEnoughStock,
         currentUnitPrice,
         expectedUnitPrice: reqInfo.expectedUnitPrice ?? null,
-        originalUnitPrice: promo.isPromoActive ? listPrice : undefined,
-        discountActive: promo.isPromoActive,
+        originalUnitPrice: pricing.isPromoActive ? listPrice : undefined,
+        discountActive: pricing.isPromoActive,
         priceChanged,
         subtotal,
         issueMessage,
@@ -579,301 +472,28 @@ export async function validateCartItems(
  */
 export async function createGuestOrder(
   payload: GuestCheckoutInput
-): Promise<{
-  success: boolean;
-  data?: GuestOrderCreatedResult;
-  error?: string;
-}> {
+): Promise<CreateGuestOrderResult> {
   try {
-    // 0. Liberar reservas vencidas (> 45 min) antes de procesar la nueva compra
+    // 0. Liberar reservas vencidas antes de procesar la nueva compra
     await releaseExpiredWebOrders(WEB_ORDER_RESERVATION_MINUTES);
 
-    // 1. Validar el payload completo con GuestCheckoutSchema (Zod)
-    const parsed = GuestCheckoutSchema.safeParse(payload);
-    if (!parsed.success) {
-      return {
-        success: false,
-        error: parsed.error.errors[0]?.message || "Datos del formulario de checkout inválidos",
-      };
+    const serviceResult = await createGuestOrderService(payload);
+    if (!serviceResult.success || !serviceResult.data) {
+      return serviceResult;
     }
-    const validated = parsed.data;
 
-    // Consolidar ítems repetidos del mismo variantId
-    const consolidatedItemsMap = new Map<string, number>();
-    for (const item of validated.items) {
-      consolidatedItemsMap.set(
-        item.variantId,
-        (consolidatedItemsMap.get(item.variantId) || 0) + item.quantity
-      );
-    }
-    const variantIds = Array.from(consolidatedItemsMap.keys());
-
-    // 2. Ejecutar Transacción Atómica con bloqueo de registros en PostgreSQL
-    const orderResult = await prisma.$transaction(async (tx) => {
-      // Bloqueo pesimista a nivel de fila (FOR UPDATE) sobre las variantes solicitadas (Directiva AGENTS.md y Riesgo R-01)
-      await tx.$queryRaw`
-        SELECT id
-        FROM "ProductVariant"
-        WHERE id IN (${Prisma.join(variantIds)})
-        FOR UPDATE
-      `;
-
-      // Leer estado actual exacto de cada variante dentro del bloqueo transaccional
-      const variants = await tx.productVariant.findMany({
-        where: { id: { in: variantIds } },
-        select: {
-          id: true,
-          size: true,
-          color: true,
-          sku: true,
-          price: true,
-          stockStore: true,
-          stockWarehouse: true,
-          stockReserved: true,
-          product: {
-            select: {
-              id: true,
-              name: true,
-              price: true,
-              active: true,
-              discountActive: true,
-              discountPercentage: true,
-              discountPrice: true,
-              discountStartDate: true,
-              discountEndDate: true,
-            },
-          },
-        },
-      });
-
-      const variantMap = new Map(variants.map((v) => [v.id, v]));
-
-      let subtotalProducts = 0;
-      let subtotalGrossTotal = 0;
-      let totalOrderDiscount = 0;
-      const preparedItems: GuestOrderItemSummary[] = [];
-
-      // Verificar disponibilidad real y congelar precios vigentes en DB
-      for (const [variantId, quantity] of consolidatedItemsMap.entries()) {
-        const variant = variantMap.get(variantId);
-
-        if (!variant) {
-          throw new Error(
-            `El artículo seleccionado (${variantId}) no existe en el inventario.`
-          );
-        }
-
-        if (!variant.product.active) {
-          throw new Error(
-            `El producto "${variant.product.name}" ya no se encuentra disponible para la venta.`
-          );
-        }
-
-        const availableStock =
-          variant.stockStore + variant.stockWarehouse - variant.stockReserved;
-
-        if (availableStock < quantity) {
-          throw new Error(
-            `Stock insuficiente para "${variant.product.name}" (Talle ${variant.size}, Color ${variant.color}). Disponible: ${Math.max(0, availableStock)} un., Solicitado: ${quantity} un.`
-          );
-        }
-
-        const now = new Date();
-        const promo = resolveEffectiveProductPromo(variant.product, now);
-        const listPrice =
-          variant.price !== null
-            ? Number(variant.price)
-            : Number(variant.product.price);
-
-        let finalUnitPrice = listPrice;
-        let unitDiscount = 0;
-
-        if (promo.isPromoActive && promo.discountPercentage) {
-          unitDiscount = Math.round(((listPrice * promo.discountPercentage) / 100) * 100) / 100;
-          finalUnitPrice = Math.max(0, Math.round((listPrice - unitDiscount) * 100) / 100);
-        }
-
-        const itemSubtotal = finalUnitPrice * quantity;
-        subtotalProducts += itemSubtotal;
-        subtotalGrossTotal += listPrice * quantity;
-        totalOrderDiscount += unitDiscount * quantity;
-
-        preparedItems.push({
-          variantId: variant.id,
-          productId: variant.product.id,
-          productName: variant.product.name,
-          size: variant.size,
-          color: variant.color,
-          sku: variant.sku,
-          quantity,
-          originalPrice: listPrice,
-          discount: unitDiscount,
-          unitPrice: finalUnitPrice,
-          subtotal: itemSubtotal,
-        });
-      }
-
-      // Determinar costo y dirección de envío según modalidad elegida
-      const shippingMethod = validated.shippingMethod;
-      const shippingCost =
-        validated.shippingCost !== undefined
-          ? validated.shippingCost
-          : DEFAULT_SHIPPING_COSTS[shippingMethod];
-
-      let effectiveAddress = "Retiro en Salón — Saavedra 241, Formosa Capital";
-      if (shippingMethod === "CORREO_ARGENTINO_SUCURSAL") {
-        effectiveAddress = validated.shippingBranchName
-          ? `Sucursal Correo Argentino: ${validated.shippingBranchName} (${validated.shippingBranchCode || ""})`
-          : "Sucursal Correo Argentino";
-      } else if (shippingMethod !== "RETIRO_LOCAL") {
-        effectiveAddress = (validated.shippingAddress || "").trim();
-      }
-
-      const totalOrder = subtotalProducts + shippingCost;
-
-      // 3.1. Validar defensivamente el vínculo con la tabla Customer (RF-29)
-      // para evitar violaciones de clave foránea en caso de usuarios staff o IDs inexistentes
-      let validCustomerId: string | null = null;
-      if (validated.customerId) {
-        const existingCustomer = await tx.customer.findUnique({
-          where: { id: validated.customerId },
-          select: { id: true },
-        });
-        if (existingCustomer) {
-          validCustomerId = existingCustomer.id;
-        }
-      }
-
-      // Si no se proveyó un customerId válido pero el email pertenece a un cliente registrado, vincularlo
-      if (!validCustomerId && validated.customerEmail) {
-        const customerByEmail = await tx.customer.findUnique({
-          where: { email: validated.customerEmail.trim().toLowerCase() },
-          select: { id: true },
-        });
-        if (customerByEmail) {
-          validCustomerId = customerByEmail.id;
-        }
-      }
-
-      // Generar código correlativo (ej: WEB-2026-0001) y crear registro en tabla Sale
-      const orderCode = await generateNextWebOrderCode(tx);
-
-      // Sea cual sea el método de pago del cliente al finalizar compra, la orden se registra en PENDIENTE_VERIFICACION
-      // para revisión y aprobación por parte del encargado en el Panel Admin (RF-17).
-      const initialSaleStatus = "PENDIENTE_VERIFICACION" as const;
-
-      const sale = await tx.sale.create({
-        data: {
-          invoiceNumber: orderCode,
-          ticketCode: orderCode,
-          channel: "WEB",
-          status: initialSaleStatus,
-          reservedUntil: new Date(Date.now() + WEB_ORDER_RESERVATION_MINUTES * 60 * 1000),
-          customerId: validCustomerId,
-          customerName: validated.customerName,
-          customerDni: validated.customerDni,
-          customerEmail: validated.customerEmail,
-          customerPhone: validated.customerPhone,
-          shippingMethod,
-          shippingCost: new Prisma.Decimal(shippingCost),
-          shippingAddress: effectiveAddress,
-          shippingCity: validated.shippingCity,
-          shippingPostalCode: validated.shippingPostalCode,
-          shippingBranchCode: validated.shippingBranchCode ?? null,
-          shippingBranchName: validated.shippingBranchName ?? null,
-          subtotalGross: new Prisma.Decimal(subtotalGrossTotal),
-          discount: new Prisma.Decimal(totalOrderDiscount),
-          total: new Prisma.Decimal(totalOrder),
-          notes: validated.notes ?? null,
-        },
-      });
-
-      // 3.2 y 3.3. Incrementar stockReserved en cada ProductVariant y crear registros en SaleItem
-      for (const item of preparedItems) {
-        await tx.productVariant.update({
-          where: { id: item.variantId },
-          data: {
-            stockReserved: {
-              increment: item.quantity,
-            },
-          },
-        });
-
-        await tx.saleItem.create({
-          data: {
-            saleId: sale.id,
-            variantId: item.variantId,
-            quantity: item.quantity,
-            originalPrice: new Prisma.Decimal(item.originalPrice ?? item.unitPrice),
-            discount: new Prisma.Decimal(item.discount ?? 0),
-            unitPrice: new Prisma.Decimal(item.unitPrice),
-            price: new Prisma.Decimal(item.unitPrice),
-            subtotal: new Prisma.Decimal(item.subtotal),
-          },
-        });
-      }
-
-      const expiresAtDate = new Date(
-        sale.createdAt.getTime() + WEB_ORDER_RESERVATION_MINUTES * 60 * 1000
-      );
-
-      // Generar enlace de contingencia por WhatsApp (Mitigación R-04)
-      const itemsText = preparedItems
-        .map((i) => `${i.quantity}x ${i.productName} (${i.size}/${i.color})`)
-        .join(", ");
-      const waMessage = encodeURIComponent(
-        `¡Hola Matacos Deportes! Generé el pedido web *${orderCode}* a nombre de ${validated.customerName} (DNI ${validated.customerDni}) por ${formatCurrency(totalOrder)}. Detalle: ${itemsText}.`
-      );
-
-      const response: GuestOrderCreatedResult = {
-        saleId: sale.id,
-        orderCode,
-        status: "PENDIENTE_PAGO",
-        channel: "WEB",
-        customer: {
-          name: validated.customerName,
-          dni: validated.customerDni,
-          email: validated.customerEmail,
-          phone: validated.customerPhone,
-          isGuest: !validated.customerId,
-        },
-        shipping: {
-          method: shippingMethod,
-          address: effectiveAddress,
-          city: validated.shippingCity,
-          postalCode: validated.shippingPostalCode,
-          cost: shippingCost,
-        },
-        totals: {
-          subtotalProducts,
-          subtotalGross: subtotalGrossTotal,
-          discount: totalOrderDiscount,
-          shippingCost,
-          total: totalOrder,
-          totalFormatted: formatCurrency(totalOrder),
-        },
-        items: preparedItems,
-        reservation: {
-          expiresAt: expiresAtDate.toISOString(),
-          expirationMinutes: WEB_ORDER_RESERVATION_MINUTES,
-        },
-        whatsappContingencyUrl: `https://wa.me/${companyConfig.whatsappNumber}?text=${waMessage}`,
-        createdAt: sale.createdAt.toISOString(),
-      };
-
-      return response;
-    });
+    const orderResult = serviceResult.data;
 
     // Registrar consentimiento legal inmutable (Ley 25.326 y CCCN)
     await logLegalConsentHelper({
       formType: "GUEST_CHECKOUT",
-      email: validated.customerEmail,
-      name: validated.customerName,
-      dni: validated.customerDni,
-      customerId: validated.customerId ?? null,
+      email: orderResult.customer.email,
+      name: orderResult.customer.name,
+      dni: orderResult.customer.dni,
+      customerId: payload.customerId ?? null,
       saleId: orderResult.saleId,
-      acceptedTerms: validated.acceptedTerms,
-      acceptedPrivacy: validated.acceptedPrivacy,
+      acceptedTerms: true,
+      acceptedPrivacy: true,
     });
 
     // Revalidar caché de catálogo y PDP para reflejar inmediatamente el descuento de disponibilidad (Mitigación R-01)
@@ -886,10 +506,11 @@ export async function createGuestOrder(
   } catch (error) {
     console.error("Error en createGuestOrder:", error);
     if (error instanceof Error) {
-      return { success: false, error: error.message };
+      return { success: false, code: "INTERNAL_ERROR", error: error.message };
     }
     return {
       success: false,
+      code: "INTERNAL_ERROR",
       error: "No se pudo procesar la orden de compra web",
     };
   }
@@ -1724,10 +1345,11 @@ export async function processWebOrderPayment(
     // =========================================================================
     // CASO B: COMPROMISO DE PAGO DIFERIDO (TRANSFERENCIA BANCARIA O PAGO EN LOCAL)
     // =========================================================================
-    if (
-      validated.paymentOption === "PAGO_LOCAL" &&
-      existingSale.shippingMethod !== "RETIRO_LOCAL"
-    ) {
+    const isPickupOrder =
+      existingSale.shippingMethodType === "RETIRO" ||
+      existingSale.shippingMethod === "RETIRO_LOCAL";
+
+    if (validated.paymentOption === "PAGO_LOCAL" && !isPickupOrder) {
       return {
         success: false,
         code: "INVALID_METHOD",

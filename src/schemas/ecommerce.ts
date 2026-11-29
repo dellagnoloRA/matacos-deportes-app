@@ -185,10 +185,23 @@ export const GuestCheckoutSchema = z
     customerDni: StrictDniSchema,
     customerEmail: StrictEmailSchema,
     customerPhone: StrictPhoneSchema,
-    shippingMethod: ShippingMethodEnum.default("RETIRO_LOCAL"),
+    // Campos RF-19 (envíos configurables por catálogo oficial Georef)
+    shippingMethodId: z
+      .string()
+      .uuid("El método de envío seleccionado no es válido.")
+      .optional(),
+    shippingProvinceId: z.string().trim().max(20).optional().nullable(),
+    shippingLocalityId: z.string().trim().max(30).optional().nullable(),
+    expectedShippingCost: z.coerce
+      .number({ invalid_type_error: "El costo de envío esperado debe ser un número" })
+      .finite("El costo de envío esperado debe ser un número válido")
+      .min(0, "El costo de envío esperado no puede ser negativo")
+      .optional(),
+    // Campos legados (compatibilidad temporal durante Tanda 4a; rechazados en Tanda 4b)
+    shippingMethod: ShippingMethodEnum.optional(),
     shippingAddress: z.string().trim().max(200).optional().nullable(),
-    shippingCity: z.string().trim().max(80).default("Formosa"),
-    shippingPostalCode: z.string().trim().max(15).default("3600"),
+    shippingCity: z.string().trim().max(80).optional().nullable(),
+    shippingPostalCode: z.string().trim().max(15).optional().nullable(),
     shippingCost: z
       .coerce
       .number({ invalid_type_error: "El costo de envío debe ser un número" })
@@ -214,10 +227,19 @@ export const GuestCheckoutSchema = z
   })
   .refine(
     (data) => {
+      const isConfigurableFlow =
+        data.shippingMethodId !== undefined ||
+        data.shippingProvinceId !== undefined ||
+        data.shippingLocalityId !== undefined;
+      if (isConfigurableFlow) {
+        return true;
+      }
+
+      const legacyMethod = data.shippingMethod ?? "RETIRO_LOCAL";
       if (
-        (data.shippingMethod === "CADETERIA_FORMOSA" ||
-          data.shippingMethod === "CORREO_ARGENTINO" ||
-          data.shippingMethod === "CORREO_ARGENTINO_DOMICILIO") &&
+        (legacyMethod === "CADETERIA_FORMOSA" ||
+          legacyMethod === "CORREO_ARGENTINO" ||
+          legacyMethod === "CORREO_ARGENTINO_DOMICILIO") &&
         (!data.shippingAddress || data.shippingAddress.trim().length < 5)
       ) {
         return false;
@@ -232,8 +254,17 @@ export const GuestCheckoutSchema = z
   )
   .refine(
     (data) => {
+      const isConfigurableFlow =
+        data.shippingMethodId !== undefined ||
+        data.shippingProvinceId !== undefined ||
+        data.shippingLocalityId !== undefined;
+      if (isConfigurableFlow) {
+        return true;
+      }
+
+      const legacyMethod = data.shippingMethod ?? "RETIRO_LOCAL";
       if (
-        data.shippingMethod === "CORREO_ARGENTINO_SUCURSAL" &&
+        legacyMethod === "CORREO_ARGENTINO_SUCURSAL" &&
         (!data.shippingBranchCode || data.shippingBranchCode.trim().length === 0)
       ) {
         return false;
