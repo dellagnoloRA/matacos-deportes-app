@@ -117,6 +117,11 @@ const SUITES = [
     rf: "RF-19 (Parte 2b)",
     script: "scripts/test-rf19-shipping-bootstrap.ts",
   },
+  {
+    name: "ABM Administrativo de Métodos y Zonas de Envío",
+    rf: "RF-19 (Parte 3a)",
+    script: "scripts/test-rf19-shipping-admin.ts",
+  },
 ];
 
 async function main() {
