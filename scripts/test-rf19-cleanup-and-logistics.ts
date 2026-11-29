@@ -116,6 +116,25 @@ async function runTests() {
     );
   }
 
+  const pkgJson = JSON.parse(
+    fs.readFileSync(path.join(repoRoot, "package.json"), "utf-8")
+  ) as { scripts?: Record<string, string> };
+  const missingScriptFiles: string[] = [];
+  for (const [name, cmd] of Object.entries(pkgJson.scripts ?? {})) {
+    for (const match of cmd.matchAll(/tsx\s+(scripts\/[^\s&|;]+\.ts)/g)) {
+      if (!fs.existsSync(path.join(repoRoot, match[1]))) {
+        missingScriptFiles.push(`${name} -> ${match[1]}`);
+      }
+    }
+  }
+  assert(
+    missingScriptFiles.length === 0,
+    "Todo `tsx scripts/*.ts` referenciado en package.json existe en disco",
+    missingScriptFiles.length > 0
+      ? `Faltantes:\n   - ${missingScriptFiles.join("\n   - ")}`
+      : undefined
+  );
+
   const forbiddenIdentifiers = [
     "correoArgentinoService",
     "CorreoArgentinoService",

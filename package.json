@@ -30,7 +30,7 @@
     "test:rf19-georef": "tsx scripts/test-rf19-georef-catalog.ts",
     "test:rf19-shipping-schema": "tsx scripts/test-rf19-shipping-schema-seed.ts",
     "test:rf19-shipping-bootstrap": "tsx scripts/test-rf19-shipping-bootstrap.ts",
-    "test:rf19-rf25": "tsx scripts/test-rf19-rf25-shipping-logistics.ts",
+    "test:rf19-rf25": "tsx scripts/test-rf19-cleanup-and-logistics.ts",
     "test:rf24": "tsx scripts/test-rf24-analytics.ts",
     "test:rf26": "tsx scripts/test-rf26-banners.ts",
     "test:rf27": "tsx scripts/test-rf27-promotional-discounts.ts",
