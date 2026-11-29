@@ -215,7 +215,7 @@ export async function createMercadoPagoPreference(
  */
 export async function processMercadoPagoPayment(
   paymentId: string | number,
-  options?: { shouldRevalidate?: boolean }
+  options?: { shouldRevalidate?: boolean; tx?: Prisma.TransactionClient }
 ): Promise<{
   success: boolean;
   alreadyProcessed?: boolean;
@@ -240,8 +240,8 @@ export async function processMercadoPagoPayment(
 
     let capturedSale: any = null;
 
-    // Ejecutar mutaciones atómicas dentro de prisma.$transaction
-    const result = await prisma.$transaction(async (tx) => {
+    // Ejecutar mutaciones atómicas dentro de prisma.$transaction (o tx inyectada en pruebas)
+    const runPaymentTx = async (tx: Prisma.TransactionClient) => {
       // 1. Control de Idempotencia: Verificar si el pago ya fue asentado previamente
       const existingPayment = await tx.salePayment.findFirst({
         where: { referenceCode: String(payment.id) },
@@ -434,7 +434,10 @@ export async function processMercadoPagoPayment(
       }
 
       if (payment.status === "rejected" || payment.status === "cancelled") {
-        if (sale.status === "PENDIENTE_PAGO") {
+        if (
+          sale.status === "PENDIENTE_PAGO" ||
+          sale.status === "PENDIENTE_VERIFICACION"
+        ) {
           // 4.1. Pasar la orden a CANCELADA
           await tx.sale.update({
             where: { id: sale.id },
@@ -443,14 +446,20 @@ export async function processMercadoPagoPayment(
             },
           });
 
-          // 4.2. Devolver las unidades de stockReserved al catálogo disponible
+          // 4.2. Devolver las unidades de stockReserved al catálogo disponible (sin tocar stock físico)
           for (const item of sale.items) {
-            await tx.productVariant.update({
+            const variant = await tx.productVariant.findUnique({
               where: { id: item.variantId },
-              data: {
-                stockReserved: { decrement: item.quantity },
-              },
+              select: { id: true, stockReserved: true },
             });
+            if (variant) {
+              await tx.productVariant.update({
+                where: { id: variant.id },
+                data: {
+                  stockReserved: Math.max(0, variant.stockReserved - item.quantity),
+                },
+              });
+            }
           }
         }
 
@@ -469,7 +478,11 @@ export async function processMercadoPagoPayment(
         saleId: sale.id,
         orderCode: sale.invoiceNumber,
       };
-    });
+    };
+
+    const result = options?.tx
+      ? await runPaymentTx(options.tx)
+      : await prisma.$transaction(runPaymentTx);
 
     // Invalida el caché del catálogo público para reflejar las nuevas existencias (salvo si se invoca durante render SSR)
     if (

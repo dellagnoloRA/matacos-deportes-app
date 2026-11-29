@@ -939,7 +939,8 @@ export async function setOrderTrackingInfoAction(
  *   y asienta un movimiento de inventario inmutable de tipo `ANULACION_VENTA`.
  */
 export async function cancelWebOrderAction(
-  rawInput: CancelWebOrderInput & { operatorName?: string }
+  rawInput: CancelWebOrderInput & { operatorName?: string },
+  options?: { tx?: Prisma.TransactionClient }
 ): Promise<{ success: boolean; data?: WebOrderDTO; error?: string }> {
   try {
     const parsed = CancelWebOrderSchema.safeParse(rawInput);
@@ -952,8 +953,9 @@ export async function cancelWebOrderAction(
 
     const { orderId, reason } = parsed.data;
     const operator = rawInput.operatorName || "operador mostrador";
+    const db = options?.tx ?? prisma;
 
-    const sale = await prisma.sale.findUnique({
+    const sale = await db.sale.findUnique({
       where: { id: orderId },
       include: {
         items: true,
@@ -971,19 +973,26 @@ export async function cancelWebOrderAction(
     const orderCode = sale.invoiceNumber || sale.ticketCode || `WEB-${sale.id.slice(0, 8)}`;
     const auditText = `\n[CANCELACIÓN]: Motivo: "${reason}". Ejecutado por ${operator} el ${new Date().toLocaleString("es-AR", { timeZone: "America/Argentina/Buenos_Aires" })}`;
 
-    await prisma.$transaction(async (tx) => {
+    const executeCancel = async (tx: Prisma.TransactionClient) => {
       // 1. Restitución atómica de existencias
-      if (sale.status === "PENDIENTE_PAGO") {
-        // Solo revertir reserva temporal
+      if (
+        sale.status === "PENDIENTE_PAGO" ||
+        sale.status === "PENDIENTE_VERIFICACION"
+      ) {
+        // Estados previos al cobro efectivo: solo revertir reserva temporal (sin tocar stockStore/stockWarehouse)
         for (const item of sale.items) {
-          await tx.productVariant.update({
+          const variant = await tx.productVariant.findUnique({
             where: { id: item.variantId },
-            data: {
-              stockReserved: {
-                decrement: item.quantity,
-              },
-            },
+            select: { id: true, stockReserved: true },
           });
+          if (variant) {
+            await tx.productVariant.update({
+              where: { id: variant.id },
+              data: {
+                stockReserved: Math.max(0, variant.stockReserved - item.quantity),
+              },
+            });
+          }
         }
       } else {
         // Estaba pagada o confirmada: reincorporar al stock de salón y asentar movimiento
@@ -1025,9 +1034,15 @@ export async function cancelWebOrderAction(
           notes: sale.notes ? `${sale.notes}${auditText}` : auditText.trim(),
         },
       });
-    });
+    };
 
-    const updatedSale = await prisma.sale.findUnique({
+    if (options?.tx) {
+      await executeCancel(options.tx);
+    } else {
+      await prisma.$transaction(executeCancel);
+    }
+
+    const updatedSale = await db.sale.findUnique({
       where: { id: sale.id },
       include: {
         items: {
