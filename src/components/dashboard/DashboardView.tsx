@@ -23,6 +23,8 @@ import { BannersManagementView } from "./BannersManagementView";
 import { InstallmentsManagementView } from "./InstallmentsManagementView";
 import { PromotionManagementView } from "./PromotionManagementView";
 import { ReviewsManagementView } from "./ReviewsManagementView";
+import { ShippingMethodsManagementView } from "./ShippingMethodsManagementView";
+import { SHIPPING_CONFIG_PERMISSION } from "@/schemas/shippingConfig";
 import { getCurrentUserAction } from "@/server/actions/authActions";
 import { SessionPayload } from "@/lib/session";
 import { getPendingSales } from "@/server/actions/posSaleActions";
@@ -100,6 +102,12 @@ export function DashboardView({ initialProducts }: DashboardViewProps = {}) {
     return currentUser.permissions?.includes(code) ?? false;
   }, [currentUser]);
 
+  const hasShippingConfigPerm = useMemo(
+    () =>
+      currentUser?.permissions?.includes(SHIPPING_CONFIG_PERMISSION) ?? false,
+    [currentUser]
+  );
+
   // Pestaña actual sincronizada con la URL del navegador
   const currentTab = useMemo(() => {
     const tab = searchParams.get("tab");
@@ -108,6 +116,7 @@ export function DashboardView({ initialProducts }: DashboardViewProps = {}) {
     if (tab === "caja") return "caja";
     if (tab === "ecommerce") return "ecommerce";
     if (tab === "resenas" || tab === "admin-resenas") return "resenas";
+    if (tab === "envios" || tab === "admin-envios") return "envios";
     if (tab === "configuracion") return "configuracion";
     if (tab === "usuarios") return "usuarios";
     if (tab === "perfiles") return "perfiles";
@@ -216,6 +225,13 @@ export function DashboardView({ initialProducts }: DashboardViewProps = {}) {
       } else if (id === "admin-resenas" || id === "resenas") {
         updateUrl({
           tab: "resenas",
+          seccion: null,
+          categoria: null,
+          producto: null,
+        });
+      } else if (id === "admin-envios" || id === "envios") {
+        updateUrl({
+          tab: "envios",
           seccion: null,
           categoria: null,
           producto: null,
@@ -418,6 +434,8 @@ export function DashboardView({ initialProducts }: DashboardViewProps = {}) {
       ? "admin-cuotas"
       : currentTab === "resenas"
       ? "admin-resenas"
+      : currentTab === "envios"
+      ? "admin-envios"
       : currentTab === "inventario"
       ? `inventario-${currentInventorySubView}`
       : currentTab === "pos"
@@ -502,6 +520,24 @@ export function DashboardView({ initialProducts }: DashboardViewProps = {}) {
               <p className="text-sm font-bold text-rose-600">Acceso Restringido</p>
               <p className="text-xs text-slate-500 mt-1">
                 Tu perfil no cuenta con permisos para moderar reseñas web (ecommerce.resenas).
+              </p>
+            </div>
+          )
+        ) : currentTab === "envios" ? (
+          isLoadingUser ? (
+            <div className="flex-1 p-10 flex items-center justify-center text-xs text-slate-500">
+              Verificando permisos...
+            </div>
+          ) : hasShippingConfigPerm ? (
+            <ShippingMethodsManagementView
+              isSidebarOpen={isDesktopLeftOpen}
+              onToggleSidebar={handleToggleLeft}
+            />
+          ) : (
+            <div className="flex-1 p-8 text-center bg-white border border-rose-200 rounded-2xl m-6">
+              <p className="text-sm font-bold text-rose-600">Acceso Restringido</p>
+              <p className="text-xs text-slate-500 mt-1">
+                Tu perfil no cuenta con permisos para configurar métodos y zonas de envío ({SHIPPING_CONFIG_PERMISSION}).
               </p>
             </div>
           )

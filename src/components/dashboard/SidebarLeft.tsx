@@ -4,6 +4,7 @@ import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { getCurrentUserAction, logoutAction } from "@/server/actions/authActions";
 import { SessionPayload } from "@/lib/session";
+import { SHIPPING_CONFIG_PERMISSION } from "@/schemas/shippingConfig";
 import {
   Boxes,
   X,
@@ -28,6 +29,7 @@ import {
   Percent,
   CreditCard,
   MessageSquare,
+  Truck,
 } from "lucide-react";
 
 interface SidebarLeftProps {
@@ -65,6 +67,10 @@ export function SidebarLeft({
     if (currentUser.role === "ADMIN" || (currentUser.level ?? 0) >= 100) return true;
     return currentUser.permissions?.includes(code) ?? false;
   };
+
+  // Permiso estricto de RF-19 S12: visible únicamente para perfiles que poseen ecommerce.envios_configurar
+  const hasShippingConfigPerm =
+    currentUser?.permissions?.includes(SHIPPING_CONFIG_PERMISSION) ?? false;
 
   const isInicioActive = activeItem === "inicio" || activeItem === "analytics";
   const isInventoryActive =
@@ -391,8 +397,8 @@ export function SidebarLeft({
             </button>
           )}
 
-          {/* 7. Administración (Personal, Perfiles, Banners, Promociones y Configuración) */}
-          {(hasPerm("admin.usuarios") || hasPerm("admin.perfiles") || hasPerm("ecommerce.banners")) && (
+          {/* 7. Administración (Personal, Perfiles, Banners, Envíos, Promociones y Configuración) */}
+          {(hasPerm("admin.usuarios") || hasPerm("admin.perfiles") || hasPerm("ecommerce.banners") || hasShippingConfigPerm) && (
             <div className="space-y-1 pt-1.5 border-t border-emerald-900/40">
               <div className="px-3.5 py-0.5 text-[10px] font-black uppercase tracking-wider text-emerald-400/60">
                 Administración
@@ -458,6 +464,33 @@ export function SidebarLeft({
                   <div className="flex items-center gap-3">
                     <CreditCard className={`w-4 h-4 ${activeItem === "admin-cuotas" || activeItem === "cuotas" ? "text-slate-950" : "text-emerald-300"}`} />
                     <span>Planes de Cuotas</span>
+                  </div>
+                </button>
+              )}
+              {hasShippingConfigPerm && (
+                <button
+                  type="button"
+                  aria-current={
+                    activeItem === "admin-envios" || activeItem === "envios"
+                      ? "page"
+                      : undefined
+                  }
+                  onClick={() => handleItemClick("admin-envios")}
+                  className={`flex items-center justify-between w-full py-2.5 px-3.5 rounded-2xl transition-all font-semibold cursor-pointer ${
+                    activeItem === "admin-envios" || activeItem === "envios"
+                      ? "bg-[#c2f25b] text-slate-950 font-bold shadow-md"
+                      : "text-emerald-100 hover:bg-white/10 hover:text-white"
+                  }`}
+                >
+                  <div className="flex items-center gap-3">
+                    <Truck
+                      className={`w-4 h-4 ${
+                        activeItem === "admin-envios" || activeItem === "envios"
+                          ? "text-slate-950"
+                          : "text-emerald-300"
+                      }`}
+                    />
+                    <span>Envíos</span>
                   </div>
                 </button>
               )}
