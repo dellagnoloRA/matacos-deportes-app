@@ -7,6 +7,7 @@ import { EcommerceHeader } from "@/components/ecommerce/EcommerceHeader";
 import { EcommerceFooter } from "@/components/ecommerce/EcommerceFooter";
 import { SizeGuideModal } from "./SizeGuideModal";
 import { ProductReviewsSection } from "./ProductReviewsSection";
+import { PostalCodeShippingCalculator } from "@/components/ecommerce/checkout/PostalCodeShippingCalculator";
 import { sanitizeRichHtml } from "@/lib/sanitizeHtml";
 import { getProductReviewsAction } from "@/server/actions/ecommerce/reviewActions";
 import type {
@@ -233,8 +234,6 @@ export function ProductDetailView({
   const [zoomImage, setZoomImage] = useState<string | null>(null);
   const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
   const [isSizeGuideModalOpen, setIsSizeGuideModalOpen] = useState(false);
-  const [postalCode, setPostalCode] = useState("");
-  const [postalCalculated, setPostalCalculated] = useState(false);
 
   // 4. Pestaña activa de los apartados inferiores y resumen real de valoraciones
   const [activeTab, setActiveTab] = useState<
@@ -995,43 +994,14 @@ export function ProductDetailView({
                 </div>
               </div>
 
-              <div className="flex items-start gap-2.5 text-xs text-slate-700 pt-2 border-t border-slate-200/60">
-                <Truck className="w-4 h-4 text-slate-800 shrink-0 mt-0.5" />
-                <div className="flex-1">
-                  <span className="font-bold text-slate-900 block">
-                    Envíos a todo el país
-                  </span>
-                  <span className="text-slate-500 text-[11px] block mb-2">
-                    Correo Argentino y Andreani a domicilio o sucursal.
-                  </span>
-
-                  <div className="flex items-center gap-1.5">
-                    <input
-                      type="text"
-                      placeholder="Tu código postal (ej: 3600)"
-                      value={postalCode}
-                      onChange={(e) => setPostalCode(e.target.value)}
-                      className="h-8 px-2.5 rounded border border-slate-300 text-xs w-44 focus:outline-none focus:border-slate-800 bg-white"
-                      maxLength={6}
-                    />
-                    <button
-                      type="button"
-                      onClick={() => setPostalCalculated(true)}
-                      className="h-8 px-3 rounded bg-slate-900 hover:bg-black text-white text-xs font-bold uppercase tracking-wider transition-colors cursor-pointer"
-                    >
-                      Calcular
-                    </button>
-                  </div>
-
-                  {postalCalculated && (
-                    <div className="text-[11px] text-emerald-700 font-bold mt-1.5 flex items-center gap-1">
-                      <Check className="w-3.5 h-3.5" />
-                      <span>
-                        ¡Envío disponible para tu código postal {postalCode || "3600"}!
-                      </span>
-                    </div>
-                  )}
-                </div>
+              <div className="pt-2 border-t border-slate-200/60">
+                <PostalCodeShippingCalculator
+                  mode="product"
+                  productId={product.id}
+                  variantId={activeVariant?.id ?? null}
+                  quantity={quantity}
+                  className="bg-white"
+                />
               </div>
 
               <div className="flex items-start gap-2.5 text-xs text-slate-700 pt-2 border-t border-slate-200/60">

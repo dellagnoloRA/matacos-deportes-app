@@ -761,30 +761,18 @@ export function CheckoutView({
         customerDni: customerDni.trim(),
         customerEmail: customerEmail.trim(),
         customerPhone: customerPhone.trim(),
-        shippingMethod,
+        shippingMethodId: "",
+        shippingProvinceId: "",
+        shippingLocalityId: "",
+        expectedShippingCost: shippingCost,
         shippingAddress:
           shippingMethod === "RETIRO_LOCAL"
             ? null
-            : shippingMethod === "CORREO_ARGENTINO_SUCURSAL"
-            ? shippingBranchName.trim() || "Sucursal Correo Argentino"
             : shippingAddress.trim(),
-        shippingCity:
-          shippingMethod === "CADETERIA_FORMOSA"
-            ? "Formosa"
-            : shippingCity.trim() || "Formosa",
         shippingPostalCode:
-          shippingMethod === "CADETERIA_FORMOSA"
-            ? "3600"
-            : shippingPostalCode.trim() || "3600",
-        shippingBranchCode:
-          shippingMethod === "CORREO_ARGENTINO_SUCURSAL"
-            ? shippingBranchCode.trim() || null
-            : null,
-        shippingBranchName:
-          shippingMethod === "CORREO_ARGENTINO_SUCURSAL"
-            ? shippingBranchName.trim() || null
-            : null,
-        shippingCost,
+          shippingMethod === "RETIRO_LOCAL"
+            ? null
+            : shippingPostalCode.trim() || null,
         customerId: activeCustomer?.id ?? null,
         notes: notes.trim() || null,
         acceptedTerms: true,

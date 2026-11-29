@@ -1,196 +1,392 @@
 "use client";
 
-import React, { useState, useTransition } from "react";
-import { Truck, MapPin, Calculator, Loader2, CheckCircle2, AlertCircle } from "lucide-react";
+import React, { useEffect, useMemo, useState, useTransition } from "react";
 import {
-  calculateShippingCostAction,
-} from "@/server/actions/ecommerce/shippingActions";
+  AlertCircle,
+  Calculator,
+  Clock,
+  Loader2,
+  MapPin,
+  MessageCircle,
+  Store,
+  Truck,
+} from "lucide-react";
+import {
+  CatalogSearchableSelect,
+  type CatalogSelectOption,
+} from "@/components/ui/CatalogSearchableSelect";
+import {
+  listPublicGeorefLocalitiesAction,
+  listPublicGeorefProvincesAction,
+  quoteCartShippingAction,
+  quoteProductShippingAction,
+} from "@/server/actions/ecommerce/shippingQuoteActions";
 import type {
-  ShippingCalculationResult,
-  ShippingRateOption,
-} from "@/schemas/shipping";
-import type { ShippingMethod } from "@/schemas/ecommerce";
+  GeorefLocalityOption,
+  GeorefProvinceOption,
+  QuotedShippingMethod,
+  ShippingQuoteData,
+} from "@/schemas/shippingConfig";
 import { formatCurrency } from "@/lib/utils";
+import { companyConfig } from "@/config/company";
 
 export interface PostalCodeShippingCalculatorProps {
-  initialPostalCode?: string;
+  mode?: "product" | "cart";
+  productId?: string;
+  variantId?: string | null;
+  quantity?: number;
   cartItems?: Array<{ variantId: string; quantity: number }>;
-  selectedMethod?: ShippingMethod;
-  onSelectOption?: (option: ShippingRateOption) => void;
-  onShippingCalculated?: (result: ShippingCalculationResult) => void;
+  initialProvinceId?: string;
+  initialLocalityId?: string;
+  selectedMethodId?: string | null;
+  onSelectMethod?: (method: QuotedShippingMethod, quote: ShippingQuoteData) => void;
+  onQuoteLoaded?: (quote: ShippingQuoteData) => void;
   className?: string;
 }
 
+/**
+ * Calculadora pública de costos de envío por Provincia y Localidad oficial (Georef).
+ * RF-19 S10 / S18 / S19: solicita únicamente provincia y localidad (nunca código postal)
+ * y consulta siempre la cotización en el servidor.
+ */
 export function PostalCodeShippingCalculator({
-  initialPostalCode = "",
+  mode = "product",
+  productId,
+  variantId = null,
+  quantity = 1,
   cartItems = [],
-  selectedMethod,
-  onSelectOption,
-  onShippingCalculated,
+  initialProvinceId = "",
+  initialLocalityId = "",
+  selectedMethodId = null,
+  onSelectMethod,
+  onQuoteLoaded,
   className = "",
 }: PostalCodeShippingCalculatorProps) {
-  const [postalCode, setPostalCode] = useState(initialPostalCode);
-  const [calculationResult, setCalculationResult] =
-    useState<ShippingCalculationResult | null>(null);
+  const [provinces, setProvinces] = useState<GeorefProvinceOption[]>([]);
+  const [localities, setLocalities] = useState<GeorefLocalityOption[]>([]);
+  const [loadingProvinces, setLoadingProvinces] = useState(true);
+  const [loadingLocalities, setLoadingLocalities] = useState(false);
+
+  const [provinceId, setProvinceId] = useState(initialProvinceId);
+  const [localityId, setLocalityId] = useState(initialLocalityId);
+  const [quoteData, setQuoteData] = useState<ShippingQuoteData | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [isPending, startTransition] = useTransition();
+  const [isQuoting, startQuotingTransition] = useTransition();
 
-  const handleCalculate = (e?: React.SyntheticEvent) => {
-    if (e && e.preventDefault) e.preventDefault();
-    setError(null);
+  // Cargar provincias activas del catálogo local
+  useEffect(() => {
+    let active = true;
+    setLoadingProvinces(true);
+    listPublicGeorefProvincesAction()
+      .then((res) => {
+        if (!active) return;
+        if (res.success && res.data) {
+          setProvinces(res.data);
+        } else {
+          setError(res.error || "No pudimos cargar las provincias disponibles.");
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setError("Error de conexión al cargar el catálogo de provincias.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingProvinces(false);
+      });
 
-    const cleanCp = postalCode.replace(/\D/g, "");
-    if (cleanCp.length !== 4) {
-      setError("Ingresá un código postal argentino válido de 4 dígitos (ej: 3600).");
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  // Cargar localidades filtradas por provincia elegida
+  useEffect(() => {
+    if (!provinceId) {
+      setLocalities([]);
       return;
     }
 
-    startTransition(async () => {
-      try {
-        const res = await calculateShippingCostAction({
-          postalCode: cleanCp,
-          method: selectedMethod || "RETIRO_LOCAL",
-          items: cartItems.map((item) => ({
-            variantId: item.variantId,
-            quantity: item.quantity,
-          })),
-        });
+    let active = true;
+    setLoadingLocalities(true);
+    listPublicGeorefLocalitiesAction({ provinceId })
+      .then((res) => {
+        if (!active) return;
+        if (res.success && res.data) {
+          setLocalities(res.data);
+        } else {
+          setLocalities([]);
+          setError(res.error || "No pudimos cargar las localidades de esa provincia.");
+        }
+      })
+      .catch(() => {
+        if (active) {
+          setLocalities([]);
+          setError("Error de conexión al cargar las localidades.");
+        }
+      })
+      .finally(() => {
+        if (active) setLoadingLocalities(false);
+      });
 
-        if (!res.success) {
-          setError(res.error || "No se pudo calcular el costo para ese código postal.");
-          setCalculationResult(null);
+    return () => {
+      active = false;
+    };
+  }, [provinceId]);
+
+  const provinceOptions = useMemo<CatalogSelectOption[]>(
+    () =>
+      provinces.map((p) => ({
+        id: p.id,
+        label: p.name,
+      })),
+    [provinces]
+  );
+
+  const localityOptions = useMemo<CatalogSelectOption[]>(
+    () =>
+      localities.map((l) => ({
+        id: l.id,
+        label: l.name,
+        subtitle: l.departmentName ? `Depto. ${l.departmentName}` : null,
+      })),
+    [localities]
+  );
+
+  const handleProvinceChange = (nextProvinceId: string) => {
+    setProvinceId(nextProvinceId);
+    setLocalityId("");
+    setQuoteData(null);
+    setError(null);
+  };
+
+  const handleCalculate = () => {
+    setError(null);
+
+    if (!provinceId) {
+      setError("Seleccioná una provincia.");
+      return;
+    }
+    if (!localityId) {
+      setError("Seleccioná una localidad.");
+      return;
+    }
+
+    startQuotingTransition(async () => {
+      try {
+        const res =
+          mode === "cart"
+            ? await quoteCartShippingAction({
+                provinceId,
+                localityId,
+                items: cartItems,
+              })
+            : await quoteProductShippingAction({
+                provinceId,
+                localityId,
+                productId: productId ?? "",
+                variantId: variantId ?? null,
+                quantity,
+              });
+
+        if (!res.success || !res.data) {
+          setQuoteData(null);
+          setError(res.error || "No pudimos cotizar el envío para tu destino.");
           return;
         }
 
-        setCalculationResult(res);
-        if (onShippingCalculated) {
-          onShippingCalculated(res);
+        setQuoteData(res.data);
+        if (onQuoteLoaded) {
+          onQuoteLoaded(res.data);
         }
-      } catch (err) {
-        console.error("Error al cotizar envío por código postal:", err);
+      } catch {
+        setQuoteData(null);
         setError("Error de conexión al cotizar el envío. Intentá nuevamente.");
       }
     });
   };
 
+  const whatsappUrl = useMemo(() => {
+    const provName = provinces.find((p) => p.id === provinceId)?.name ?? "";
+    const locName = localities.find((l) => l.id === localityId)?.name ?? "";
+    const destText = locName && provName ? ` para ${locName}, ${provName}` : "";
+    const msg = encodeURIComponent(
+      `¡Hola Matacos Deportes! Quiero consultar por opciones de envío${destText}.`
+    );
+    return `https://wa.me/${companyConfig.whatsappNumber}?text=${msg}`;
+  }, [provinces, localities, provinceId, localityId]);
+
   return (
     <div
-      className={`rounded-2xl border border-slate-200 bg-slate-50/70 p-4 sm:p-5 space-y-4 ${className}`}
+      className={`rounded-2xl border border-slate-200 bg-slate-50/70 p-4 space-y-3.5 ${className}`}
+      data-testid="shipping-calculator"
     >
-      <div className="flex items-center justify-between">
+      <div className="flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 text-slate-900 font-bold text-xs uppercase tracking-wider">
           <Calculator className="w-4 h-4 text-[#00A811]" />
-          <span>Calculador de Envíos por Código Postal</span>
+          <span>Calculá el envío</span>
         </div>
-        <span className="text-[10px] text-slate-500 font-medium">Tarifas en vivo</span>
+        <span className="text-[11px] text-slate-500 font-medium">
+          Solo provincia y localidad
+        </span>
       </div>
 
-      {/* Input de CP y Botón de Cálculo (Utiliza div para evitar anidamiento inválido de form en HTML) */}
-      <div className="flex gap-2">
-        <div className="relative flex-1">
-          <input
-            type="text"
-            inputMode="numeric"
-            maxLength={4}
-            value={postalCode}
-            onChange={(e) => {
-              const val = e.target.value.replace(/\D/g, "").slice(0, 4);
-              setPostalCode(val);
-              if (error) setError(null);
-            }}
-            onKeyDown={(e) => {
-              if (e.key === "Enter") {
-                e.preventDefault();
-                handleCalculate(e);
-              }
-            }}
-            placeholder="Ej: 3600 (Formosa)"
-            className="w-full px-3.5 py-2.5 rounded-xl border border-slate-300 bg-white text-xs sm:text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none focus:border-slate-950 transition-colors"
-          />
-        </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+        <CatalogSearchableSelect
+          label="Provincia"
+          ariaLabel="Provincia para calcular envío"
+          options={provinceOptions}
+          value={provinceId}
+          onChange={handleProvinceChange}
+          loading={loadingProvinces}
+          placeholder="Seleccioná tu provincia"
+          searchPlaceholder="Buscar provincia..."
+        />
 
-        <button
-          type="button"
-          onClick={handleCalculate}
-          disabled={isPending || postalCode.length !== 4}
-          className="inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-slate-950 hover:bg-slate-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-bold uppercase tracking-wider transition-all shrink-0 cursor-pointer"
-        >
-          {isPending ? (
-            <>
-              <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              <span>Cotizando...</span>
-            </>
-          ) : (
-            <span>Calcular Envío</span>
-          )}
-        </button>
+        <CatalogSearchableSelect
+          label="Localidad"
+          ariaLabel="Localidad para calcular envío"
+          options={localityOptions}
+          value={localityId}
+          onChange={(nextLocId) => {
+            setLocalityId(nextLocId);
+            setQuoteData(null);
+            setError(null);
+          }}
+          disabled={!provinceId}
+          loading={loadingLocalities}
+          placeholder={
+            provinceId ? "Seleccioná tu localidad" : "Primero elegí provincia"
+          }
+          searchPlaceholder="Buscar localidad..."
+        />
       </div>
 
-      {/* Alerta de Error */}
+      <button
+        type="button"
+        onClick={handleCalculate}
+        disabled={isQuoting || !provinceId || !localityId}
+        className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-slate-950 hover:bg-slate-800 disabled:bg-slate-300 disabled:cursor-not-allowed text-white text-xs font-bold uppercase tracking-wider transition-all cursor-pointer"
+      >
+        {isQuoting ? (
+          <>
+            <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            <span>Cotizando...</span>
+          </>
+        ) : (
+          <span>Calcular envío</span>
+        )}
+      </button>
+
       {error && (
-        <div className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2 animate-in fade-in">
+        <div
+          role="alert"
+          className="p-3 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-center gap-2"
+        >
           <AlertCircle className="w-4 h-4 text-red-600 shrink-0" />
           <span>{error}</span>
         </div>
       )}
 
-      {/* Estado Skeleton durante la cotización (Subtarea 3) */}
-      {isPending && (
-        <div className="space-y-2.5 pt-2 animate-pulse">
-          <div className="h-14 bg-slate-200 rounded-xl w-full" />
+      {isQuoting && (
+        <div className="space-y-2 pt-1 animate-pulse">
           <div className="h-14 bg-slate-200 rounded-xl w-full" />
           <div className="h-14 bg-slate-200 rounded-xl w-full" />
         </div>
       )}
 
-      {/* Resultados Cotizados */}
-      {!isPending && calculationResult && calculationResult.options.length > 0 && (
-        <div className="space-y-2 pt-1 animate-in fade-in">
-          <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 block">
-            Opciones de entrega para CP {calculationResult.postalCode || postalCode}:
-          </span>
+      {!isQuoting && quoteData && (
+        <div className="space-y-2.5 pt-1">
+          <div className="flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wider text-slate-500">
+            <MapPin className="w-3.5 h-3.5 text-[#00A811]" />
+            <span>
+              Opciones para {quoteData.destination.localityName},{" "}
+              {quoteData.destination.provinceName}:
+            </span>
+          </div>
 
-          <div className="space-y-2">
-            {calculationResult.options.map((opt) => {
-              const isSelected = selectedMethod === opt.method;
-              return (
-                <div
-                  key={opt.method}
-                  onClick={() => onSelectOption && onSelectOption(opt)}
-                  className={`p-3.5 rounded-xl border text-xs flex items-center justify-between transition-all ${
-                    isSelected
-                      ? "bg-white border-[#00A811] shadow-xs ring-1 ring-[#00A811]"
-                      : "bg-white border-slate-200 hover:border-slate-300"
-                  } ${onSelectOption ? "cursor-pointer" : ""}`}
-                >
-                  <div className="space-y-0.5">
-                    <div className="flex items-center gap-2">
-                      <span className="font-bold text-slate-900">{opt.name}</span>
-                      {opt.isFree && (
-                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold uppercase">
-                          GRATIS
+          {quoteData.methods.length === 0 ? (
+            <div className="p-3.5 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-950 space-y-2">
+              <p className="font-bold">No hay envíos disponibles para tu destino</p>
+              <p className="text-[11px] text-amber-800">
+                Consultanos por WhatsApp para coordinar una alternativa de entrega.
+              </p>
+              <a
+                href={whatsappUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-[11px] transition-colors"
+              >
+                <MessageCircle className="w-3.5 h-3.5" />
+                <span>Consultar por WhatsApp</span>
+              </a>
+            </div>
+          ) : (
+            <div className="space-y-2">
+              {quoteData.methods.map((method) => {
+                const isSelected = selectedMethodId === method.id;
+                return (
+                  <div
+                    key={method.id}
+                    onClick={() => onSelectMethod && onSelectMethod(method, quoteData)}
+                    className={`p-3 rounded-xl border text-xs flex items-start justify-between gap-3 transition-all ${
+                      isSelected
+                        ? "bg-emerald-50/40 border-[#00A811] ring-1 ring-[#00A811]"
+                        : "bg-white border-slate-200 hover:border-slate-300"
+                    } ${onSelectMethod ? "cursor-pointer" : ""}`}
+                  >
+                    <div className="flex items-start gap-2.5 min-w-0">
+                      <div className="mt-0.5 shrink-0 text-slate-700">
+                        {method.type === "RETIRO" ? (
+                          <Store className="w-4 h-4 text-[#00A811]" />
+                        ) : (
+                          <Truck className="w-4 h-4 text-slate-700" />
+                        )}
+                      </div>
+                      <div className="space-y-0.5 min-w-0">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-bold text-slate-900">
+                            {method.name}
+                          </span>
+                          {method.freeShippingApplied && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 text-[10px] font-extrabold uppercase">
+                              Envío gratis
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-[11px] text-slate-500 flex items-center gap-1">
+                          <Clock className="w-3 h-3 shrink-0" />
+                          <span>{method.estimatedDeliveryText}</span>
+                        </p>
+                        {method.type === "RETIRO" && (
+                          <p className="text-[11px] text-slate-500">
+                            {quoteData.storePickupInfo.storeAddress},{" "}
+                            {quoteData.storePickupInfo.storeCity} •{" "}
+                            {quoteData.storePickupInfo.businessHours}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="text-right shrink-0">
+                      {method.freeShippingApplied && method.basePrice > 0 && (
+                        <span className="block text-[10px] text-slate-400 line-through">
+                          {formatCurrency(method.basePrice)}
                         </span>
                       )}
+                      <span
+                        className={`font-black text-xs sm:text-sm ${
+                          method.isFree ? "text-[#00A811]" : "text-slate-900"
+                        }`}
+                      >
+                        {method.isFree ? "Gratis" : formatCurrency(method.finalPrice)}
+                      </span>
                     </div>
-                    <p className="text-[11px] text-slate-500">{opt.deliveryEstimateText}</p>
-                    {opt.notes && (
-                      <p className="text-[10px] text-slate-400 italic">{opt.notes}</p>
-                    )}
                   </div>
-
-                  <div className="text-right shrink-0 ml-3">
-                    <span
-                      className={`font-black text-xs sm:text-sm ${
-                        opt.isFree ? "text-[#00A811]" : "text-slate-900"
-                      }`}
-                    >
-                      {opt.isFree ? "GRATIS" : opt.priceFormatted}
-                    </span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          )}
         </div>
       )}
     </div>

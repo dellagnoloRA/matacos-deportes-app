@@ -32,40 +32,18 @@ import { formatCurrency } from "@/lib/utils";
 import { createGuestOrder } from "@/server/actions/ecommerce/checkoutActions";
 import { getCurrentUserAction } from "@/server/actions/authActions";
 import { getCurrentCustomerAction } from "@/server/actions/ecommerce/customerActions";
-import { createMercadoPagoPreference } from "@/server/actions/ecommerce/mercadopagoActions";
-import { ShippingMethod } from "@/schemas/ecommerce";
-import { getProvinces, getLocalitiesForProvince } from "@/data/argentinaLocations";
-import { SearchableSelect } from "@/components/ui/SearchableSelect";
-import { companyConfig, getShippingConfig } from "@/config/company";
-import { PostalCodeShippingCalculator } from "@/components/ecommerce/checkout/PostalCodeShippingCalculator";
-
-const SHIPPING_RATES: Record<ShippingMethod, { title: string; desc: string; cost: number }> = {
-  RETIRO_LOCAL: {
-    title: "Retiro gratis en local",
-    desc: "Saavedra 241, Formosa Capital (Lunes a Sábado)",
-    cost: 0,
-  },
-  CADETERIA_FORMOSA: {
-    title: "Cadetería en Formosa Capital",
-    desc: "Entrega puerta a puerta en el día dentro del radio urbano",
-    cost: 2500,
-  },
-  CORREO_ARGENTINO: {
-    title: "Envío por Correo Argentino",
-    desc: "Envío seguro a domicilio o sucursal a todo el país (3 a 6 días)",
-    cost: 7500,
-  },
-  CORREO_ARGENTINO_DOMICILIO: {
-    title: "Envío a Domicilio por Correo Argentino",
-    desc: "Entrega puerta a puerta en cualquier punto del territorio nacional",
-    cost: 7900,
-  },
-  CORREO_ARGENTINO_SUCURSAL: {
-    title: "Retiro en Sucursal Correo Argentino",
-    desc: "Retiro en sucursal oficial cercana con tarifa reducida",
-    cost: 5800,
-  },
-};
+import { companyConfig } from "@/config/company";
+import {
+  ShippingMethodSelector,
+  type CheckoutAddressFields,
+} from "@/components/ecommerce/checkout/ShippingMethodSelector";
+import {
+  S18_ERR_LOCALITY_REQUIRED,
+  S18_ERR_PROVINCE_REQUIRED,
+  normalizeAndValidatePostalCode,
+  type QuotedShippingMethod,
+  type ShippingQuoteData,
+} from "@/schemas/shippingConfig";
 
 type PaymentMethodType = "CREDITO" | "DEBITO" | "MERCADO_PAGO" | "TRANSFERENCIA";
 
@@ -305,7 +283,6 @@ export default function CheckoutPage() {
           setFirstName((prev) => prev || parts[0] || "");
           setLastName((prev) => prev || parts.slice(1).join(" ") || "");
           if (cust.defaultAddress) setStreet((prev) => prev || cust.defaultAddress || "");
-          if (cust.defaultCity) setCity((prev) => prev || cust.defaultCity || "");
           if (cust.defaultPostalCode) setPostalCode((prev) => prev || cust.defaultPostalCode || "");
           return;
         }
@@ -329,24 +306,36 @@ export default function CheckoutPage() {
   }, []);
 
   // ==========================================================
-  // STEP 2: MÉTODO DE ENTREGA
+  // STEP 2: DESTINO OFICIAL GEOREF Y MÉTODO DE ENTREGA (RF-19)
   // ==========================================================
-  const [shippingMethod, setShippingMethod] = useState<ShippingMethod>("RETIRO_LOCAL");
+  const [shippingProvinceId, setShippingProvinceId] = useState("");
+  const [shippingProvinceName, setShippingProvinceName] = useState("");
+  const [shippingLocalityId, setShippingLocalityId] = useState("");
+  const [shippingLocalityName, setShippingLocalityName] = useState("");
+  const [selectedQuoteMethod, setSelectedQuoteMethod] =
+    useState<QuotedShippingMethod | null>(null);
+  const [latestQuoteData, setLatestQuoteData] =
+    useState<ShippingQuoteData | null>(null);
+  const [shippingPriceChangedAlert, setShippingPriceChangedAlert] = useState<{
+    message: string;
+    recalculatedShippingCost?: number;
+  } | null>(null);
+  const [requoteSignal, setRequoteSignal] = useState(0);
+
   const [postalCode, setPostalCode] = useState("");
   const [street, setStreet] = useState("");
   const [streetNumber, setStreetNumber] = useState("");
   const [floorApt, setFloorApt] = useState("");
-  const [province, setProvince] = useState("Formosa");
-  const [city, setCity] = useState("Formosa Capital");
   const [recipientName, setRecipientName] = useState("");
   const [step2Error, setStep2Error] = useState<string | null>(null);
 
   const [errorsStep2, setErrorsStep2] = useState<{
+    provinceId?: string;
+    localityId?: string;
+    shippingMethodId?: string;
     postalCode?: string;
     street?: string;
     streetNumber?: string;
-    province?: string;
-    city?: string;
     recipientName?: string;
   }>({});
 
@@ -418,29 +407,12 @@ export default function CheckoutPage() {
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [submissionError, setSubmissionError] = useState<string | null>(null);
 
-  // Provinces and Localities dataset
-  const allProvinces = useMemo(() => getProvinces(), []);
-  const localitiesForSelectedProvince = useMemo(() => {
-    return getLocalitiesForProvince(province);
-  }, [province]);
-
   // Sync recipient name with Step 1 names
   useEffect(() => {
     if (firstName || lastName) {
       setRecipientName(`${firstName.trim()} ${lastName.trim()}`.trim());
     }
   }, [firstName, lastName]);
-
-  // When province changes, default locality to first of that province
-  const handleProvinceChange = (newProvince: string) => {
-    setProvince(newProvince);
-    const locs = getLocalitiesForProvince(newProvince);
-    if (locs.length > 0) {
-      setCity(locs[0]);
-    } else {
-      setCity("");
-    }
-  };
 
   // Validations for Step 1
   const isEmailValid = email.includes("@") && email.includes(".");
@@ -469,10 +441,6 @@ export default function CheckoutPage() {
       ? `+54 9 ${cleanArea} ${cleanLocal}`
       : `+54 ${cleanArea} ${cleanLocal}`;
   }, [isCellPhone, cleanArea, cleanLocal]);
-
-  // Validation for Step 2
-  const cleanPostalCode = postalCode.replace(/\D/g, "");
-  const isPostalCodeEntered = cleanPostalCode.length === 4;
 
   // Scroll smoothly and immediately to the header of a step
   const scrollToStep = (stepNumber: 1 | 2 | 3) => {
@@ -551,39 +519,31 @@ export default function CheckoutPage() {
     return errs;
   };
 
-  // Granular validator for Step 2
+  // Granular validator for Step 2 (RF-19 S18 / S19 / S2)
   const validateStep2 = () => {
     const errs: typeof errorsStep2 = {};
 
-    if (shippingMethod === "CORREO_ARGENTINO") {
-      const cleanPostal = postalCode.replace(/\D/g, "");
-      if (!cleanPostal) {
-        errs.postalCode = "Este campo es obligatorio.";
-      } else if (cleanPostal.length !== 4) {
-        errs.postalCode = "El código postal debe contener exactamente 4 números (ej: 3600).";
+    if (!shippingProvinceId) {
+      errs.provinceId = S18_ERR_PROVINCE_REQUIRED;
+    }
+    if (!shippingLocalityId) {
+      errs.localityId = S18_ERR_LOCALITY_REQUIRED;
+    }
+    if (!selectedQuoteMethod) {
+      errs.shippingMethodId = "Seleccioná un método de envío disponible para tu destino.";
+    } else if (selectedQuoteMethod.requiresAddress) {
+      const cpCheck = normalizeAndValidatePostalCode(postalCode);
+      if (!cpCheck.valid) {
+        errs.postalCode = cpCheck.error;
       }
-
       if (!street.trim()) {
         errs.street = "Este campo es obligatorio.";
       }
       if (!streetNumber.trim()) {
         errs.streetNumber = "Este campo es obligatorio.";
-      }
-      if (!province.trim()) {
-        errs.province = "Este campo es obligatorio.";
-      }
-      if (!city.trim()) {
-        errs.city = "Este campo es obligatorio.";
       }
       if (!recipientName.trim()) {
         errs.recipientName = "Este campo es obligatorio.";
-      }
-    } else if (shippingMethod === "CADETERIA_FORMOSA") {
-      if (!street.trim()) {
-        errs.street = "Este campo es obligatorio.";
-      }
-      if (!streetNumber.trim()) {
-        errs.streetNumber = "Este campo es obligatorio.";
       }
     }
 
@@ -719,11 +679,11 @@ export default function CheckoutPage() {
     }
   };
 
-  // Cost calculations
-  const rawSubtotal = cart.subtotal;
+  // Cost calculations (respaldado por cotización del servidor)
+  const rawSubtotal = latestQuoteData?.subtotalAfterDiscounts ?? cart.subtotal;
   const discountAmount = discountPercent > 0 ? (rawSubtotal * discountPercent) / 100 : 0;
   const subtotalWithDiscount = rawSubtotal - discountAmount;
-  const currentShippingCost = SHIPPING_RATES[shippingMethod]?.cost ?? 0;
+  const currentShippingCost = selectedQuoteMethod?.finalPrice ?? 0;
   const totalAmount = subtotalWithDiscount + currentShippingCost;
 
   // Cuotas amounts for credit card
@@ -731,10 +691,27 @@ export default function CheckoutPage() {
   const cuota3Monto = totalAmount / 3;
   const cuota6Monto = totalAmount / 6;
 
+  // Re-cotizar desde el aviso de cambio de precio
+  const handleRequoteFromAlert = () => {
+    setSubmissionError(null);
+    setRequoteSignal((prev) => prev + 1);
+    setStep2Completed(false);
+    setActiveStep(2);
+    scrollToStep(2);
+  };
+
   // Final Order Submission
   const handleFinalSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setSubmissionError(null);
+
+    if (!selectedQuoteMethod || !shippingProvinceId || !shippingLocalityId) {
+      setSubmissionError("Seleccioná primero un destino y un método de envío disponible.");
+      setStep2Completed(false);
+      setActiveStep(2);
+      scrollToStep(2);
+      return;
+    }
 
     if (!acceptedTerms || !acceptedPrivacy) {
       setLegalError("Debés aceptar los Términos y Condiciones y las Políticas de Privacidad para continuar.");
@@ -754,15 +731,15 @@ export default function CheckoutPage() {
 
     try {
       const fullName = `${firstName.trim()} ${lastName.trim()}`;
-      const shippingCost = SHIPPING_RATES[shippingMethod]?.cost ?? 0;
 
-      // Format combined delivery address
-      let formattedAddress = "Saavedra 241, Formosa Capital";
-      if (shippingMethod === "CORREO_ARGENTINO" || shippingMethod === "CADETERIA_FORMOSA") {
-        formattedAddress = `${street.trim()} ${streetNumber.trim()}${
-          floorApt.trim() ? `, Piso/Dpto ${floorApt.trim()}` : ""
-        }`;
-      }
+      // Formatear dirección solo para métodos DOMICILIO; RETIRO no envía dirección ni CP
+      const isDomicilio = selectedQuoteMethod.requiresAddress;
+      const formattedAddress = isDomicilio
+        ? `${street.trim()} ${streetNumber.trim()}${
+            floorApt.trim() ? `, Piso/Dpto ${floorApt.trim()}` : ""
+          }`
+        : null;
+      const effectiveCp = isDomicilio ? postalCode.trim() : null;
 
       // Prepare items payload
       const cartItemsPayload = cart.items.map((item) => ({
@@ -787,21 +764,22 @@ export default function CheckoutPage() {
         }
       }
 
-      if (shippingMethod !== "RETIRO_LOCAL" && notes.trim()) {
+      if (isDomicilio && notes.trim()) {
         paymentNotes += ` | Indicaciones de entrega: ${notes.trim()}`;
       }
 
-      // Call transactional Server Action with atomic stock reservation (RF-15)
+      // Call transactional Server Action with RF-19 server-side shipping recalculation & atomic stock reservation
       const res = await createGuestOrder({
         customerName: fullName,
         customerDni: cleanDni,
         customerEmail: email.trim().toLowerCase(),
         customerPhone: internationalPhone || fullFormattedPhone || "5493704287158",
-        shippingMethod,
+        shippingMethodId: selectedQuoteMethod.id,
+        shippingProvinceId,
+        shippingLocalityId,
+        expectedShippingCost: selectedQuoteMethod.finalPrice,
         shippingAddress: formattedAddress,
-        shippingCity: city || "Formosa Capital",
-        shippingPostalCode: cleanPostalCode || "3600",
-        shippingCost,
+        shippingPostalCode: effectiveCp,
         customerId: loggedInUser?.customerId || null,
         notes: paymentNotes,
         items: cartItemsPayload,
@@ -810,17 +788,36 @@ export default function CheckoutPage() {
       });
 
       if (!res.success || !res.data) {
-        setSubmissionError(res.error || "No se pudo procesar tu orden. Por favor verificá los datos.");
+        if (
+          res.code === "SHIPPING_PRICE_CHANGED" ||
+          res.code === "SHIPPING_METHOD_UNAVAILABLE"
+        ) {
+          setShippingPriceChangedAlert({
+            message:
+              res.error ||
+              "El costo de envío cambió. Revisá el nuevo importe antes de confirmar.",
+            recalculatedShippingCost: res.recalculatedShippingCost,
+          });
+          setSubmissionError(
+            res.error ||
+              "El costo de envío cambió. Revisá el nuevo importe antes de confirmar."
+          );
+        } else {
+          setSubmissionError(
+            res.error || "No se pudo procesar tu orden. Por favor verificá los datos."
+          );
+        }
         setIsSubmitting(false);
         return;
       }
 
       const orderData = res.data;
+      setShippingPriceChangedAlert(null);
 
       // Clear cart from Zustand store
       useCartStore.getState().clearCart();
 
-      // Redirigir directamente a la pantalla de confirmación/resultado con mensaje solicitado (sin pantalla redundante /checkout/pago)
+      // Redirigir directamente a la pantalla de confirmación/resultado
       router.push(`/checkout/resultado?orderCode=${encodeURIComponent(orderData.orderCode || orderData.saleId)}&status=review`);
     } catch (err) {
       console.error("Error al finalizar orden:", err);
@@ -1354,410 +1351,104 @@ export default function CheckoutPage() {
                     </div>
                   )}
 
-                  {/* 3 Shipping Options */}
-                  <div className="space-y-3">
-                    {(Object.keys(SHIPPING_RATES) as ShippingMethod[]).map((method) => {
-                      const rate = SHIPPING_RATES[method];
-                      const isSelected = shippingMethod === method;
-
-                      return (
-                        <label
-                          key={method}
-                          onClick={() => {
-                            setShippingMethod(method);
-                            setErrorsStep2({});
-                          }}
-                          className={`flex items-start justify-between p-4 rounded-xl border cursor-pointer transition-all ${
-                            isSelected
-                              ? "border-[#00D615] bg-emerald-50/40 ring-1 ring-[#00D615]"
-                              : "border-slate-200 hover:border-slate-300 bg-white"
-                          }`}
-                        >
-                          <div className="flex items-start gap-3">
-                            <input
-                              type="radio"
-                              name="shippingMethod"
-                              checked={isSelected}
-                              onChange={() => {
-                                setShippingMethod(method);
-                                setErrorsStep2({});
-                              }}
-                              className="mt-1 text-[#00A811] focus:ring-[#00D615]"
-                            />
-                            <div>
-                              <div className="flex items-center gap-2">
-                                {method === "RETIRO_LOCAL" ? (
-                                  <MapPin className="w-4 h-4 text-[#00A811]" />
-                                ) : (
-                                  <Truck className="w-4 h-4 text-slate-700" />
-                                )}
-                                <span className="text-xs sm:text-sm font-bold text-slate-900">
-                                  {rate.title}
-                                </span>
-                              </div>
-                              <p className="text-xs text-slate-500 mt-0.5">{rate.desc}</p>
-                            </div>
-                          </div>
-                          <div className="text-right shrink-0">
-                            <span
-                              className={`text-xs sm:text-sm font-black ${
-                                rate.cost === 0 ? "text-[#00A811]" : "text-slate-900"
-                              }`}
-                            >
-                              {rate.cost === 0 ? "GRATIS" : formatCurrency(rate.cost)}
-                            </span>
-                          </div>
-                        </label>
-                      );
-                    })}
-                  </div>
-
-                  {/* Correo Argentino Progressive Flow (CP First -> Form Fields with Searchable Province/Locality) */}
-                  {shippingMethod === "CORREO_ARGENTINO" && (
-                    <div className="pt-4 border-t border-slate-100 space-y-4 animate-in fade-in duration-200">
-                      <div>
-                        <label className="block text-xs font-bold text-slate-800 mb-1">
-                          Código postal *
-                        </label>
-                        <div className="relative max-w-xs">
-                          <input
-                            type="text"
-                            inputMode="numeric"
-                            maxLength={4}
-                            value={postalCode}
-                            onChange={(e) => {
-                              const digits = e.target.value.replace(/\D/g, "").slice(0, 4);
-                              setPostalCode(digits);
-                              if (errorsStep2.postalCode) {
-                                setErrorsStep2((prev) => ({ ...prev, postalCode: undefined }));
-                              }
-                            }}
-                            placeholder="Ej: 3600"
-                            className={`w-full px-3.5 py-2.5 rounded-lg border text-xs font-mono font-medium text-slate-900 transition-colors focus:outline-none ${
-                              errorsStep2.postalCode
-                                ? "border-red-500 focus:ring-2 focus:ring-red-400 focus:border-red-500"
-                                : "border-slate-300 focus:ring-2 focus:ring-[#00D615] focus:border-[#00D615]"
-                            }`}
-                          />
-                          {isPostalCodeEntered && !errorsStep2.postalCode && (
-                            <div className="absolute right-3 top-2.5 text-[#00A811]">
-                              <Check className="w-4 h-4" />
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Link to Correo Argentino official CPA */}
-                        <div className="mt-1.5 flex items-center gap-1.5 text-[11px]">
-                          <a
-                            href="https://www.correoargentino.com.ar/formularios/cpa"
-                            target="_blank"
-                            rel="noopener noreferrer"
-                            className="text-sky-700 hover:text-sky-900 font-semibold underline inline-flex items-center gap-1"
-                          >
-                            <span>No sé mi código postal</span>
-                            <ExternalLink className="w-3 h-3 inline" />
-                          </a>
-                        </div>
-                        {errorsStep2.postalCode && (
-                          <p className="text-red-500 text-xs mt-1 font-medium animate-in fade-in duration-150">
-                            {errorsStep2.postalCode}
-                          </p>
-                        )}
-                      </div>
-
-                      {/* Cotizador Logístico Oficial (RF-19 Subtarea 2) */}
-                      <div className="pt-2">
-                        <PostalCodeShippingCalculator
-                          initialPostalCode={postalCode}
-                          selectedMethod={shippingMethod}
-                          cartItems={cart.items.map((i) => ({ variantId: i.variantId, quantity: i.quantity }))}
-                          onShippingCalculated={(res) => {
-                            if (res.postalCode) {
-                              setPostalCode(res.postalCode);
-                            }
-                          }}
-                        />
-                      </div>
-
-                      {/* Display delivery address inputs once CP is entered */}
-                      {isPostalCodeEntered ? (
-                        <div className="space-y-3.5 pt-2 border-t border-slate-100 animate-in fade-in zoom-in-98 duration-200">
-                          <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                            Complete su dirección de entrega
-                          </h4>
-
-                          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                            <div className="sm:col-span-2">
-                              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                                Calle *
-                              </label>
-                              <input
-                                type="text"
-                                value={street}
-                                onChange={(e) => {
-                                  setStreet(e.target.value);
-                                  if (errorsStep2.street) {
-                                    setErrorsStep2((prev) => ({ ...prev, street: undefined }));
-                                  }
-                                }}
-                                placeholder="Nombre de calle o avenida"
-                                className={`w-full px-3 py-2 rounded-lg border text-xs text-slate-900 transition-colors focus:outline-none ${
-                                  errorsStep2.street
-                                    ? "border-red-500 focus:ring-2 focus:ring-red-400 focus:border-red-500"
-                                    : "border-slate-300 focus:ring-2 focus:ring-[#00D615]"
-                                }`}
-                              />
-                              {errorsStep2.street && (
-                                <p className="text-red-500 text-[11px] mt-1 font-medium animate-in fade-in duration-150">
-                                  {errorsStep2.street}
-                                </p>
-                              )}
-                            </div>
-
-                            <div>
-                              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                                Número *
-                              </label>
-                              <input
-                                type="text"
-                                value={streetNumber}
-                                onChange={(e) => {
-                                  setStreetNumber(e.target.value);
-                                  if (errorsStep2.streetNumber) {
-                                    setErrorsStep2((prev) => ({ ...prev, streetNumber: undefined }));
-                                  }
-                                }}
-                                placeholder="1234"
-                                className={`w-full px-3 py-2 rounded-lg border text-xs text-slate-900 transition-colors focus:outline-none ${
-                                  errorsStep2.streetNumber
-                                    ? "border-red-500 focus:ring-2 focus:ring-red-400 focus:border-red-500"
-                                    : "border-slate-300 focus:ring-2 focus:ring-[#00D615]"
-                                }`}
-                              />
-                              {errorsStep2.streetNumber && (
-                                <p className="text-red-500 text-[11px] mt-1 font-medium animate-in fade-in duration-150">
-                                  {errorsStep2.streetNumber}
-                                </p>
-                              )}
-                            </div>
-
-                            <div className="sm:col-span-3">
-                              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                                Piso o departamento (Opcional)
-                              </label>
-                              <input
-                                type="text"
-                                value={floorApt}
-                                onChange={(e) => setFloorApt(e.target.value)}
-                                placeholder="Ej: Piso 2 Dpto B"
-                                className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00D615] text-xs text-slate-900"
-                              />
-                            </div>
-
-                            {/* Searchable Province Dropdown */}
-                            <div className="sm:col-span-3">
-                              <SearchableSelect
-                                label="Provincia"
-                                required
-                                options={allProvinces}
-                                value={province}
-                                onChange={(newProv) => {
-                                  handleProvinceChange(newProv);
-                                  if (errorsStep2.province) {
-                                    setErrorsStep2((prev) => ({ ...prev, province: undefined }));
-                                  }
-                                }}
-                                placeholder="Selecciona una provincia"
-                                error={errorsStep2.province}
-                              />
-                            </div>
-
-                            {/* Searchable City/Locality Dropdown */}
-                            <div className="sm:col-span-3">
-                              <SearchableSelect
-                                label="Ciudad / Localidad"
-                                required
-                                options={localitiesForSelectedProvince}
-                                value={city}
-                                onChange={(newCity) => {
-                                  setCity(newCity);
-                                  if (errorsStep2.city) {
-                                    setErrorsStep2((prev) => ({ ...prev, city: undefined }));
-                                  }
-                                }}
-                                placeholder={
-                                  province
-                                    ? "Selecciona una localidad"
-                                    : "Primero selecciona una provincia"
-                                }
-                                disabled={!province}
-                                allowCustomValue={true}
-                                error={errorsStep2.city}
-                              />
-                            </div>
-
-                            {/* Destinatario */}
-                            <div className="sm:col-span-3">
-                              <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                                Destinatario *
-                              </label>
-                              <div className="relative">
-                                <input
-                                  type="text"
-                                  value={recipientName}
-                                  onChange={(e) => {
-                                    setRecipientName(e.target.value);
-                                    if (errorsStep2.recipientName) {
-                                      setErrorsStep2((prev) => ({ ...prev, recipientName: undefined }));
-                                    }
-                                  }}
-                                  placeholder="Nombre completo de quien recibe"
-                                  className={`w-full px-3 py-2 rounded-lg border text-xs text-slate-900 uppercase font-semibold transition-colors focus:outline-none ${
-                                    errorsStep2.recipientName
-                                      ? "border-red-500 focus:ring-2 focus:ring-red-400 focus:border-red-500"
-                                      : "border-slate-300 focus:ring-2 focus:ring-[#00D615]"
-                                  }`}
-                                />
-                                {recipientName.trim().length >= 3 && !errorsStep2.recipientName && (
-                                  <div className="absolute right-3 top-2 text-[#00A811]">
-                                    <Check className="w-4 h-4" />
-                                  </div>
-                                )}
-                              </div>
-                              {errorsStep2.recipientName && (
-                                <p className="text-red-500 text-[11px] mt-1 font-medium animate-in fade-in duration-150">
-                                  {errorsStep2.recipientName}
-                                </p>
-                              )}
-                            </div>
-                          </div>
-                        </div>
-                      ) : (
-                        <div className="p-3 rounded-lg bg-amber-50/70 border border-amber-200/80 text-[11px] text-amber-900 flex items-center gap-2">
-                          <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
-                          <span>
-                            Ingresá tu código postal para habilitar los casilleros de dirección y provincia.
-                          </span>
-                        </div>
-                      )}
-                    </div>
-                  )}
-
-                  {/* Cadetería en Formosa Capital Address Fields */}
-                  {shippingMethod === "CADETERIA_FORMOSA" && (
-                    <div className="pt-4 border-t border-slate-100 space-y-3.5 animate-in fade-in duration-200">
-                      <h4 className="text-xs font-bold text-slate-800 uppercase tracking-wider">
-                        Dirección para cadetería en Formosa Capital
-                      </h4>
-                      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                        <div className="sm:col-span-2">
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                            Calle *
-                          </label>
-                          <input
-                            type="text"
-                            value={street}
-                            onChange={(e) => {
-                              setStreet(e.target.value);
-                              if (errorsStep2.street) {
-                                setErrorsStep2((prev) => ({ ...prev, street: undefined }));
-                              }
-                            }}
-                            placeholder="Ej: Av. 25 de Mayo"
-                            className={`w-full px-3 py-2 rounded-lg border text-xs text-slate-900 transition-colors focus:outline-none ${
-                              errorsStep2.street
-                                ? "border-red-500 focus:ring-2 focus:ring-red-400 focus:border-red-500"
-                                : "border-slate-300 focus:ring-2 focus:ring-[#00D615]"
-                            }`}
-                          />
-                          {errorsStep2.street && (
-                            <p className="text-red-500 text-[11px] mt-1 font-medium animate-in fade-in duration-150">
-                              {errorsStep2.street}
-                            </p>
-                          )}
-                        </div>
-                        <div>
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                            Número *
-                          </label>
-                          <input
-                            type="text"
-                            value={streetNumber}
-                            onChange={(e) => {
-                              setStreetNumber(e.target.value);
-                              if (errorsStep2.streetNumber) {
-                                setErrorsStep2((prev) => ({ ...prev, streetNumber: undefined }));
-                              }
-                            }}
-                            placeholder="1234"
-                            className={`w-full px-3 py-2 rounded-lg border text-xs text-slate-900 transition-colors focus:outline-none ${
-                              errorsStep2.streetNumber
-                                ? "border-red-500 focus:ring-2 focus:ring-red-400 focus:border-red-500"
-                                : "border-slate-300 focus:ring-2 focus:ring-[#00D615]"
-                            }`}
-                          />
-                          {errorsStep2.streetNumber && (
-                            <p className="text-red-500 text-[11px] mt-1 font-medium animate-in fade-in duration-150">
-                              {errorsStep2.streetNumber}
-                            </p>
-                          )}
-                        </div>
-                        <div className="sm:col-span-3">
-                          <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                            Piso o departamento (Opcional)
-                          </label>
-                          <input
-                            type="text"
-                            value={floorApt}
-                            onChange={(e) => setFloorApt(e.target.value)}
-                            placeholder="Ej: Dpto 2B"
-                            className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00D615] text-xs text-slate-900"
-                          />
-                        </div>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Indicaciones para la entrega (Solo si no es retiro en local) */}
-                  {shippingMethod !== "RETIRO_LOCAL" && (
-                    <div className="pt-2">
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Aclaraciones o notas para la entrega (Opcional)
-                      </label>
-                      <textarea
-                        value={notes}
-                        onChange={(e) => setNotes(e.target.value)}
-                        placeholder="Ej: Dejar en portería, timbre no funciona, entre qué calles queda..."
-                        rows={2}
-                        className="w-full px-3 py-2 rounded-lg border border-slate-300 focus:outline-none focus:ring-2 focus:ring-[#00D615] focus:border-[#00D615] text-xs text-slate-900 bg-white"
-                      />
-                    </div>
-                  )}
+                  <ShippingMethodSelector
+                    cartItems={cart.items.map((i) => ({
+                      variantId: i.variantId,
+                      quantity: i.quantity,
+                    }))}
+                    provinceId={shippingProvinceId}
+                    localityId={shippingLocalityId}
+                    onDestinationChange={(dest) => {
+                      setShippingProvinceId(dest.provinceId);
+                      setShippingProvinceName(dest.provinceName);
+                      setShippingLocalityId(dest.localityId);
+                      setShippingLocalityName(dest.localityName);
+                      setErrorsStep2((prev) => ({
+                        ...prev,
+                        provinceId: undefined,
+                        localityId: undefined,
+                        shippingMethodId: undefined,
+                      }));
+                    }}
+                    selectedMethodId={selectedQuoteMethod?.id ?? null}
+                    onSelectMethod={(method, quote) => {
+                      setSelectedQuoteMethod(method);
+                      setLatestQuoteData(quote);
+                      setErrorsStep2((prev) => ({
+                        ...prev,
+                        shippingMethodId: undefined,
+                      }));
+                    }}
+                    address={{
+                      street,
+                      streetNumber,
+                      floorApt,
+                      postalCode,
+                      recipientName,
+                      notes,
+                    }}
+                    onAddressChange={(patch: Partial<CheckoutAddressFields>) => {
+                      if (patch.street !== undefined) {
+                        setStreet(patch.street);
+                        setErrorsStep2((prev) => ({ ...prev, street: undefined }));
+                      }
+                      if (patch.streetNumber !== undefined) {
+                        setStreetNumber(patch.streetNumber);
+                        setErrorsStep2((prev) => ({ ...prev, streetNumber: undefined }));
+                      }
+                      if (patch.floorApt !== undefined) setFloorApt(patch.floorApt);
+                      if (patch.postalCode !== undefined) {
+                        setPostalCode(patch.postalCode);
+                        setErrorsStep2((prev) => ({ ...prev, postalCode: undefined }));
+                      }
+                      if (patch.recipientName !== undefined) {
+                        setRecipientName(patch.recipientName);
+                        setErrorsStep2((prev) => ({ ...prev, recipientName: undefined }));
+                      }
+                      if (patch.notes !== undefined) setNotes(patch.notes);
+                    }}
+                    errors={errorsStep2}
+                    priceChangedAlert={shippingPriceChangedAlert}
+                    onClearPriceChangedAlert={() => setShippingPriceChangedAlert(null)}
+                    requoteSignal={requoteSignal}
+                  />
 
                   {/* Continuar al Pago Button */}
                   <div className="pt-3">
                     <button
                       type="submit"
-                      className="w-full sm:w-64 py-3.5 px-6 rounded-full bg-[#00D615] hover:bg-[#00b812] active:scale-98 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-[#00D615]/20 transition-all cursor-pointer"
+                      disabled={!selectedQuoteMethod}
+                      className="w-full sm:w-64 py-3.5 px-6 rounded-full bg-[#00D615] hover:bg-[#00b812] disabled:bg-slate-200 disabled:text-slate-500 disabled:cursor-not-allowed active:scale-98 text-slate-950 font-black text-xs uppercase tracking-wider flex items-center justify-center gap-2 shadow-lg shadow-[#00D615]/20 transition-all cursor-pointer"
                     >
                       <span>Continuar al Pago</span>
                       <ChevronRight className="w-4 h-4 stroke-[3]" />
                     </button>
                   </div>
                 </form>
-              ) : step2Completed ? (
+              ) : step2Completed && selectedQuoteMethod ? (
                 /* Step 2 Collapsed Summary */
                 <div className="p-4 sm:p-5 text-xs text-slate-600 bg-emerald-50/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <span className="font-bold text-slate-900">
-                      {SHIPPING_RATES[shippingMethod].title}
+                      {selectedQuoteMethod.name}
                     </span>{" "}
-                    ({SHIPPING_RATES[shippingMethod].cost === 0 ? "Gratis" : formatCurrency(SHIPPING_RATES[shippingMethod].cost)})
-                    {shippingMethod !== "RETIRO_LOCAL" && street && (
+                    (
+                    {selectedQuoteMethod.isFree
+                      ? "Gratis"
+                      : formatCurrency(selectedQuoteMethod.finalPrice)}
+                    )
+                    {selectedQuoteMethod.requiresAddress && street ? (
                       <span className="block sm:inline text-slate-500">
                         {" "}
                         • {street} {streetNumber}
-                        {floorApt ? ` (${floorApt})` : ""}, {city} (CP {postalCode || "3600"})
+                        {floorApt ? ` (${floorApt})` : ""}, {shippingLocalityName},{" "}
+                        {shippingProvinceName} (CP {postalCode.trim().toUpperCase()})
+                      </span>
+                    ) : (
+                      <span className="block sm:inline text-slate-500">
+                        {" "}
+                        • {latestQuoteData?.storePickupInfo.storeAddress || "Saavedra 241"},{" "}
+                        {latestQuoteData?.storePickupInfo.storeCity || "Formosa Capital"}
                       </span>
                     )}
                   </div>
@@ -2368,6 +2059,41 @@ export default function CheckoutPage() {
                     </div>
                   )}
 
+                  {/* Aviso de cambio de precio de envío o error al confirmar */}
+                  {shippingPriceChangedAlert && (
+                    <div
+                      role="alert"
+                      data-testid="step3-shipping-price-changed-alert"
+                      className="p-4 rounded-xl bg-amber-50 border border-amber-300 text-amber-950 text-xs space-y-2.5"
+                    >
+                      <div className="flex items-start gap-2.5">
+                        <AlertCircle className="w-4 h-4 text-amber-700 shrink-0 mt-0.5" />
+                        <div className="space-y-1">
+                          <p className="font-bold">{shippingPriceChangedAlert.message}</p>
+                          {shippingPriceChangedAlert.recalculatedShippingCost !== undefined && (
+                            <p className="text-[11px] text-amber-900">
+                              Nuevo importe del envío:{" "}
+                              <strong>
+                                {shippingPriceChangedAlert.recalculatedShippingCost === 0
+                                  ? "Gratis"
+                                  : formatCurrency(
+                                      shippingPriceChangedAlert.recalculatedShippingCost
+                                    )}
+                              </strong>
+                            </p>
+                          )}
+                        </div>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleRequoteFromAlert}
+                        className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-900 hover:bg-amber-950 text-white text-xs font-bold transition-colors cursor-pointer"
+                      >
+                        <span>Volver a cotizar</span>
+                      </button>
+                    </div>
+                  )}
+
                   {/* Action Button: Custom for Mercado Pago or Standard */}
                   <div className="pt-2">
                     {paymentMethod === "MERCADO_PAGO" ? (
@@ -2518,13 +2244,24 @@ export default function CheckoutPage() {
                 )}
 
                 <div className="flex items-center justify-between text-slate-600">
-                  <span>Envío ({SHIPPING_RATES[shippingMethod].title})</span>
+                  <span>
+                    Envío{" "}
+                    {selectedQuoteMethod
+                      ? `(${selectedQuoteMethod.name})`
+                      : "(a cotizar)"}
+                  </span>
                   <span
                     className={`font-semibold ${
-                      currentShippingCost === 0 ? "text-[#00A811] font-bold" : "text-slate-800"
+                      selectedQuoteMethod?.isFree
+                        ? "text-[#00A811] font-bold"
+                        : "text-slate-800"
                     }`}
                   >
-                    {currentShippingCost === 0 ? "Gratis" : formatCurrency(currentShippingCost)}
+                    {!selectedQuoteMethod
+                      ? "—"
+                      : selectedQuoteMethod.isFree
+                        ? "Gratis"
+                        : formatCurrency(currentShippingCost)}
                   </span>
                 </div>
 
