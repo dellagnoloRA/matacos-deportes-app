@@ -981,17 +981,18 @@ export async function cancelWebOrderAction(
       ) {
         // Estados previos al cobro efectivo: solo revertir reserva temporal (sin tocar stockStore/stockWarehouse)
         for (const item of sale.items) {
-          const variant = await tx.productVariant.findUnique({
-            where: { id: item.variantId },
-            select: { id: true, stockReserved: true },
+          const { count } = await tx.productVariant.updateMany({
+            where: { id: item.variantId, stockReserved: { gte: item.quantity } },
+            data: { stockReserved: { decrement: item.quantity } },
           });
-          if (variant) {
-            await tx.productVariant.update({
-              where: { id: variant.id },
-              data: {
-                stockReserved: Math.max(0, variant.stockReserved - item.quantity),
-              },
+          if (count === 0) {
+            await tx.productVariant.updateMany({
+              where: { id: item.variantId, stockReserved: { lt: item.quantity } },
+              data: { stockReserved: 0 },
             });
+            console.warn(
+              `[stock] stockReserved inconsistente (< cantidad) al liberar reserva: sale=${sale.id} variant=${item.variantId} qty=${item.quantity}`
+            );
           }
         }
       } else {

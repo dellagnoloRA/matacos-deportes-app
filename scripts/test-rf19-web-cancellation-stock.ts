@@ -409,6 +409,50 @@ async function runTests() {
     assert(movements.length === 0, "Cancelar PENDIENTE_PAGO no crea ANULACION_VENTA");
   });
 
+  // 5. Atomicidad de stockReserved: piso en 0 si reserva < cantidad y decremento relativo
+  for (const via of ["cancel", "mp"] as const) {
+    for (const mode of ["low", "concurrent"] as const) {
+      await runInRolledBackTx(async (tx) => {
+        const tag = `${via}-${mode}-${ts}`;
+        const stock = { stockStore: 7, stockWarehouse: 3, stockReserved: mode === "low" ? 1 : 3 };
+        const { variant } = await createTestVariantInTx(tx, tag, stock);
+        const item = { variantId: variant.id, quantity: 3, originalPrice: 50000, discount: 0, unitPrice: 50000, price: 50000, subtotal: 150000 };
+        const sale = await tx.sale.create({
+          data: {
+            invoiceNumber: `WEB-TEST-AT-${tag}`, ticketCode: `WEB-TEST-AT-${tag}`, channel: "WEB",
+            status: "PENDIENTE_PAGO", shippingStatus: "PENDIENTE", customerName: "Cliente Atomicidad",
+            customerEmail: "at.test@matacosdeportes.com", shippingMethod: "RETIRO_LOCAL", shippingCost: 0,
+            subtotalGross: 150000, discount: 0, total: 150000, items: { create: [item] },
+          },
+        });
+        if (mode === "concurrent") {
+          // Otra reserva concurrente (+4) confirmada antes de la cancelación
+          await tx.productVariant.update({ where: { id: variant.id }, data: { stockReserved: { increment: 4 } } });
+        }
+        const originalGet = Payment.prototype.get;
+        const originalWarn = console.warn;
+        console.warn = () => undefined;
+        let ok = false;
+        try {
+          Payment.prototype.get = async function () {
+            return { id: `T_${tag}`, status: "rejected", external_reference: sale.id, transaction_amount: 150000 } as Awaited<ReturnType<typeof originalGet>>;
+          };
+          const res = via === "cancel"
+            ? await cancelWebOrderAction({ orderId: sale.id, reason: "Test atomicidad", operatorName: "Tester" }, { tx })
+            : await processMercadoPagoPayment(`T_${tag}`, { shouldRevalidate: false, tx });
+          ok = res.success;
+        } finally {
+          Payment.prototype.get = originalGet;
+          console.warn = originalWarn;
+        }
+        const v = await tx.productVariant.findUniqueOrThrow({ where: { id: variant.id } });
+        const expected = mode === "low" ? 0 : 4;
+        assert(ok && v.stockStore === 7 && v.stockWarehouse === 3, `[${via}/${mode}] sin excepción y stock físico intacto`);
+        assert(v.stockReserved === expected, `[${via}/${mode}] stockReserved final = ${expected}`, `Obtenido: ${v.stockReserved}`);
+      });
+    }
+  }
+
   const [salesAfter, movementsAfter] = await Promise.all([
     prisma.sale.count(),
     prisma.inventoryMovement.count(),
