@@ -142,6 +142,11 @@ const SUITES = [
     rf: "RF-19 (Parte 5 — S11)",
     script: "scripts/test-rf19-shipping-tracking.ts",
   },
+  {
+    name: "Recuperación de Contraseña de Clientes (Token, Cooldown y Sesiones)",
+    rf: "RF-29 (Auth)",
+    script: "scripts/test-customer-password-recovery.ts",
+  },
 ];
 
 async function main() {

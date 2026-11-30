@@ -71,6 +71,42 @@ export const CustomerLoginSchema = z.object({
 
 export type CustomerLoginInput = z.input<typeof CustomerLoginSchema>;
 
+export const CustomerForgotPasswordSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .toLowerCase()
+    .email("Debe proporcionar un correo electrónico válido"),
+});
+
+export type CustomerForgotPasswordInput = z.input<
+  typeof CustomerForgotPasswordSchema
+>;
+
+export const CustomerResetPasswordSchema = z
+  .object({
+    token: z
+      .string()
+      .trim()
+      .min(32, "El enlace de recuperación no es válido")
+      .max(128, "El enlace de recuperación no es válido"),
+    newPassword: z
+      .string()
+      .min(6, "La contraseña debe contener al menos 6 caracteres")
+      .max(100, "La contraseña es demasiado extensa"),
+    confirmPassword: z
+      .string()
+      .min(1, "Confirmá tu nueva contraseña"),
+  })
+  .refine((data) => data.newPassword === data.confirmPassword, {
+    message: "Las contraseñas no coinciden",
+    path: ["confirmPassword"],
+  });
+
+export type CustomerResetPasswordInput = z.input<
+  typeof CustomerResetPasswordSchema
+>;
+
 export const CustomerProfileUpdateSchema = z.object({
   name: z
     .string()

@@ -36,6 +36,7 @@
     "test:rf27": "tsx scripts/test-rf27-promotional-discounts.ts",
     "test:rf28": "tsx scripts/test-rf28-landing-page.ts",
     "test:rf29": "tsx scripts/test-rf29-customer-portal.ts",
+    "test:password-recovery": "tsx scripts/test-customer-password-recovery.ts",
     "test:legal": "tsx scripts/test-legal-compliance.ts"
   },
   "prisma": {
@@ -56,6 +57,7 @@
     "qrcode": "^1.5.4",
     "react": "^19.0.0",
     "react-dom": "^19.0.0",
+    "resend": "^6.41.0",
     "sharp": "^0.35.4",
     "tailwind-merge": "^2.6.0",
     "tinymce": "^8.10.2",

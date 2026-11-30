@@ -272,6 +272,7 @@ export async function registerCustomerAction(
       email: txResult.customer.email,
       name: txResult.customer.name,
       role: "CUSTOMER",
+      sessionVersion: txResult.customer.sessionVersion,
     });
 
     await setCustomerSessionCookie(token);
@@ -363,7 +364,7 @@ export async function loginCustomerAction(
       return {
         success: false,
         error:
-          "Esta cuenta fue creada con Google. Por favor ingresá usando el botón «Continuar con Google».",
+          "Esta cuenta fue creada con Google. Ingresá usando el botón «Continuar con Google» o usá «¿Olvidaste tu contraseña?» para crear una clave.",
       };
     }
 
@@ -430,6 +431,7 @@ export async function loginCustomerAction(
       email: customer.email,
       name: customer.name,
       role: "CUSTOMER",
+      sessionVersion: customer.sessionVersion,
     });
 
     await setCustomerSessionCookie(token);
@@ -563,6 +565,7 @@ export async function loginOrRegisterGoogleCustomer(params: {
       email: txResult.customer.email,
       name: txResult.customer.name,
       role: "CUSTOMER",
+      sessionVersion: txResult.customer.sessionVersion,
     });
 
     await setCustomerSessionCookie(token);
@@ -716,6 +719,7 @@ export async function updateCustomerProfileAction(
       email: updated.email,
       name: updated.name,
       role: "CUSTOMER",
+      sessionVersion: updated.sessionVersion,
     });
     await setCustomerSessionCookie(token);
 

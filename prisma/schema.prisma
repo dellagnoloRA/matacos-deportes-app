@@ -451,25 +451,40 @@ model SalePayment {
 // =========================================================================
 
 model Customer {
-  id                String          @id @default(uuid())
-  email             String          @unique
-  password          String?         // Hash con bcryptjs (nullable para Google OAuth)
-  googleId          String?         @unique
-  avatarUrl         String?
-  name              String
-  phone             String?
-  dni               String?
-  defaultAddress    String?         // Calle y número
-  defaultCity       String?         @default("Formosa")
-  defaultPostalCode String?         @default("3600")
-  favorites         Favorite[]      // Productos guardados en lista de deseos
-  sales             Sale[]          // Historial de compras vinculadas
-  reviews           ProductReview[] // Reseñas publicadas por el cliente
-  reviewReports     ReviewReport[]  // Reportes realizados por el cliente
-  createdAt         DateTime        @default(now())
-  updatedAt         DateTime        @updatedAt
+  id                  String                       @id @default(uuid())
+  email               String                       @unique
+  password            String?                      // Hash con bcryptjs (nullable para Google OAuth)
+  googleId            String?                      @unique
+  avatarUrl           String?
+  name                String
+  phone               String?
+  dni                 String?
+  defaultAddress      String?                      // Calle y número
+  defaultCity         String?                      @default("Formosa")
+  defaultPostalCode   String?                      @default("3600")
+  sessionVersion      Int                          @default(0) // Se incrementa al restablecer contraseña para revocar sesiones JWT previas
+  favorites           Favorite[]                   // Productos guardados en lista de deseos
+  sales               Sale[]                       // Historial de compras vinculadas
+  reviews             ProductReview[]              // Reseñas publicadas por el cliente
+  reviewReports       ReviewReport[]               // Reportes realizados por el cliente
+  passwordResetTokens CustomerPasswordResetToken[] // Tokens de un solo uso para recuperación de contraseña
+  createdAt           DateTime                     @default(now())
+  updatedAt           DateTime                     @updatedAt
 
   @@index([email])
+}
+
+model CustomerPasswordResetToken {
+  id         String    @id @default(uuid())
+  customerId String
+  customer   Customer  @relation(fields: [customerId], references: [id], onDelete: Cascade)
+  tokenHash  String    @unique
+  expiresAt  DateTime
+  usedAt     DateTime?
+  createdAt  DateTime  @default(now())
+
+  @@index([customerId, createdAt])
+  @@index([expiresAt])
 }
 
 model Favorite {

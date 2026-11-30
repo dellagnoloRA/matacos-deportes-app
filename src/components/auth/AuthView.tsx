@@ -10,22 +10,22 @@ import {
 import { unifiedLoginAction } from "@/server/actions/authActions";
 import { LegalConsentCheckboxGroup } from "@/components/ecommerce/legal/LegalConsentCheckboxGroup";
 import { useCustomerStore } from "@/store/customerStore";
-import { useStoreSettings } from "@/hooks/useStoreSettings";
 
 interface AuthViewProps {
   initialMode?: "login" | "register";
   redirectTo?: string;
   initialError?: string;
+  initialResetSuccess?: boolean;
 }
 
 export function AuthView({
   initialMode = "login",
   redirectTo = "/cuenta",
   initialError,
+  initialResetSuccess = false,
 }: AuthViewProps) {
   const router = useRouter();
   const { setCustomer, logout: clearCustomerStore } = useCustomerStore();
-  const storeSettings = useStoreSettings();
   const [isPending, startTransition] = useTransition();
 
   const [mode, setMode] = useState<"login" | "register">(initialMode);
@@ -51,7 +51,15 @@ export function AuthView({
     type: "success" | "error";
     message: string;
   } | null>(
-    initialError ? { type: "error", message: initialError } : null
+    initialError
+      ? { type: "error", message: initialError }
+      : initialResetSuccess
+        ? {
+            type: "success",
+            message:
+              "Tu contraseña se actualizó correctamente. Ya podés iniciar sesión con tu nueva clave.",
+          }
+        : null
   );
 
   const safeRedirect =
@@ -302,14 +310,12 @@ export function AuthView({
                   <label className="block text-xs font-medium text-slate-700">
                     Contraseña
                   </label>
-                  <a
-                    href={`https://wa.me/${storeSettings.whatsappNumber}?text=Hola%20Matacos%20Deportes!%20Necesito%20ayuda%20para%20recuperar%20mi%20contrase%C3%B1a`}
-                    target="_blank"
-                    rel="noopener noreferrer"
+                  <Link
+                    href="/cuenta/recuperar"
                     className="text-[11px] text-slate-500 hover:text-slate-900 hover:underline"
                   >
                     ¿Olvidaste tu contraseña?
-                  </a>
+                  </Link>
                 </div>
                 <div className="relative">
                   <input

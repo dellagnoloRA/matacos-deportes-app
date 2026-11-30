@@ -1,5 +1,6 @@
 import { SignJWT, jwtVerify } from "jose";
 import { cookies } from "next/headers";
+import { prisma } from "./prisma";
 import { isHttpsRequest } from "./session";
 
 export const CUSTOMER_COOKIE_NAME = "matacos_customer_token";
@@ -20,6 +21,7 @@ export interface CustomerSessionPayload {
   email: string;
   name: string;
   role: "CUSTOMER"; // Marcador explícito de aislamiento frente a User interno
+  sessionVersion?: number; // Revocación inmediata de sesiones activas tras cambio/reset de contraseña
   [key: string]: unknown;
 }
 
@@ -118,20 +120,47 @@ export async function deleteCustomerSessionCookie(): Promise<void> {
 }
 
 /**
- * Obtiene la sesión activa del cliente web desde la cookie o desde el contexto de test
+ * Obtiene la sesión activa del cliente web desde la cookie o desde el contexto de test,
+ * validando contra la BD que la sesión no haya sido revocada (`sessionVersion`).
  */
 export async function getCustomerSession(): Promise<CustomerSessionPayload | null> {
+  let payload: CustomerSessionPayload | null = null;
   try {
     const cookieStore = await cookies();
     const token = cookieStore.get(CUSTOMER_COOKIE_NAME)?.value;
     if (token) {
-      return decryptCustomerSession(token);
+      payload = await decryptCustomerSession(token);
     }
   } catch {
     // Fallback para scripts de prueba CLI
     if (testContextCustomerToken) {
-      return decryptCustomerSession(testContextCustomerToken);
+      payload = await decryptCustomerSession(testContextCustomerToken);
     }
   }
-  return null;
+
+  if (!payload) {
+    return null;
+  }
+
+  try {
+    const customer = await prisma.customer.findUnique({
+      where: { id: payload.customerId },
+      select: { sessionVersion: true },
+    });
+
+    if (!customer) {
+      return null;
+    }
+
+    const tokenVersion =
+      typeof payload.sessionVersion === "number" ? payload.sessionVersion : 0;
+
+    if (customer.sessionVersion !== tokenVersion) {
+      return null;
+    }
+
+    return payload;
+  } catch {
+    return null;
+  }
 }

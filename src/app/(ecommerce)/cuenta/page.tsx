@@ -27,6 +27,7 @@ interface CuentaPageProps {
     redirect?: string;
     error?: string;
     tab?: string;
+    reset?: string;
   }>;
 }
 
@@ -37,6 +38,7 @@ export default async function CuentaPage({ searchParams }: CuentaPageProps) {
     typeof resolved.redirect === "string" ? resolved.redirect : "/cuenta";
   const initialError =
     typeof resolved.error === "string" ? resolved.error : undefined;
+  const initialResetSuccess = resolved.reset === "success";
 
   // Si ya hay sesión de Administrador o Empleado activa, ir directo al Panel de Gestión
   const currentStaff = await getCurrentUserAction();
@@ -102,6 +104,7 @@ export default async function CuentaPage({ searchParams }: CuentaPageProps) {
         initialMode={initialMode}
         redirectTo={redirectTo}
         initialError={initialError}
+        initialResetSuccess={initialResetSuccess}
       />
     </Suspense>
   );
