@@ -1,0 +1,151 @@
+===============================================================================
+MATACOS DEPORTES - COMANDOS EN ORDEN PARA CONFIGURAR EL VPS (HOSTINGER + DOCKER)
+===============================================================================
+
+-------------------------------------------------------------------------------
+1. ACTUALIZAR SISTEMA E INSTALAR UTILIDADES BASE
+-------------------------------------------------------------------------------
+apt update && apt upgrade -y
+apt install -y git curl
+
+# (Si previamente se instalo Nginx en el servidor, detenerlo para liberar
+# los puertos 80 y 443 que utiliza Caddy dentro de Docker)
+systemctl disable --now nginx
+
+
+-------------------------------------------------------------------------------
+2. CONFIGURAR ZONA HORARIA OFICIAL (ARGENTINA) Y MEMORIA SWAP (4 GB)
+-------------------------------------------------------------------------------
+timedatectl set-timezone America/Argentina/Buenos_Aires
+
+fallocate -l 4G /swapfile
+chmod 600 /swapfile
+mkswap /swapfile
+swapon /swapfile
+echo '/swapfile none swap sw 0 0' | tee -a /etc/fstab
+
+
+-------------------------------------------------------------------------------
+3. INSTALAR DOCKER ENGINE Y DOCKER COMPOSE PLUGIN
+-------------------------------------------------------------------------------
+curl -fsSL https://get.docker.com | sh
+systemctl enable --now docker
+docker --version && docker compose version
+
+
+-------------------------------------------------------------------------------
+4. CONFIGURAR FIREWALL EN HOSTINGER (hPanel -> Seguridad -> Firewall)
+-------------------------------------------------------------------------------
+Crear perfil (ej: "matacos-firewall"), activarlo en el VPS y habilitar SOLO:
+- TCP Puerto 22  (Origen: Any / 0.0.0.0/0) -> SSH
+- TCP Puerto 80  (Origen: Any / 0.0.0.0/0) -> HTTP y validacion SSL Let's Encrypt
+- TCP Puerto 443 (Origen: Any / 0.0.0.0/0) -> HTTPS
+
+NO abrir los puertos 3000 ni 5432 al exterior.
+
+
+-------------------------------------------------------------------------------
+5. CLONAR EL REPOSITORIO Y SELECCIONAR LA RAMA DE DESPLIEGUE
+-------------------------------------------------------------------------------
+mkdir -p /opt
+cd /opt
+git clone https://github.com/dellagnoloRA/matacos-deportes-app.git
+cd matacos-deportes-app
+
+git fetch origin
+git checkout develop
+git pull origin develop
+
+
+-------------------------------------------------------------------------------
+6. CONFIGURAR VARIABLES DE ENTORNO (.env)
+-------------------------------------------------------------------------------
+cp .env.example .env
+
+# Generar 3 claves seguras aleatorias para pegar en .env:
+openssl rand -base64 32
+openssl rand -base64 32
+openssl rand -base64 32
+
+nano .env
+
+# Revisar y ajustar como minimo:
+# - POSTGRES_PASSWORD="TU_PASSWORD_SEGURO"
+# - NEXTAUTH_URL="http://TU_IP_VPS"           (o "https://tudominio.com")
+# - NEXT_PUBLIC_APP_URL="http://TU_IP_VPS"    (o "https://tudominio.com")
+# - NEXTAUTH_SECRET="<clave_generada_1>"
+# - CUSTOMER_JWT_SECRET="<clave_generada_2>"
+# - CRON_SECRET="<clave_generada_3>"
+# - NEXT_PUBLIC_WHATSAPP_NUMBER="5493704287158"
+# - COMPANY_PHONE="+54 9 370 428-7158"
+# - COMPANY_WHATSAPP="+54 9 370 428-7158"
+# - Credenciales de Mercado Pago, SMTP y Google OAuth (si aplica)
+
+
+-------------------------------------------------------------------------------
+7. REVISAR CADDYFILE (IP TEMPORAL O DOMINIO CON HTTPS AUTOMATICO)
+-------------------------------------------------------------------------------
+nano Caddyfile
+
+# - Para pruebas por IP publica (http://TU_IP_VPS): dejar la cabecera en ":80 {"
+# - Con dominio real apuntando por DNS Tipo A a la IP del VPS:
+#   reemplazar ":80 {" por "tudominio.com, www.tudominio.com {"
+
+
+-------------------------------------------------------------------------------
+8. CONSTRUIR Y LEVANTAR CONTENEDORES (POSTGRESQL + NEXT.JS + CADDY)
+-------------------------------------------------------------------------------
+docker compose up -d --build
+
+# Verificar estado y logs de arranque (migraciones + Next.js Ready)
+docker compose ps
+docker compose logs --tail=40 app
+docker compose logs --tail=25 caddy
+
+
+-------------------------------------------------------------------------------
+9. SINCRONIZAR ESQUEMA PRISMA Y CARGAR DATOS INICIALES (SEED)
+-------------------------------------------------------------------------------
+# Sincroniza cualquier columna de prisma/schema.prisma que no tenga migracion SQL
+docker compose exec app prisma db push
+
+# Ejecutar seed inicial (disciplinas, categorias, permisos, perfiles y usuarios)
+docker compose exec app sh -c 'npm install --no-save --prefix /tmp/seed-deps tsx bcryptjs && export NODE_PATH=/tmp/seed-deps/node_modules; /tmp/seed-deps/node_modules/.bin/tsx prisma/seed.ts && rm -rf /tmp/seed-deps'
+
+
+-------------------------------------------------------------------------------
+10. PROGRAMAR CRON JOBS (LIBERACION DE RESERVAS + BACKUP DIARIO POSTGRESQL)
+-------------------------------------------------------------------------------
+mkdir -p /opt/backups
+crontab -e
+
+# Agregar al final del crontab (reemplazar TU_CRON_SECRET por el de .env):
+# */5 * * * * curl -s -X POST http://127.0.0.1:3000/api/cron/release-expired-reservations -H "Authorization: Bearer TU_CRON_SECRET" > /dev/null
+# 0 3 * * * docker exec matacos_postgres pg_dump -U matacos_admin matacos_db | gzip > /opt/backups/matacos_db_$(date +\%Y\%m\%d).sql.gz && find /opt/backups -name "*.sql.gz" -mtime +14 -delete
+
+
+-------------------------------------------------------------------------------
+11. ACTUALIZAR LA APLICACION EN FUTUROS DEPLOYS (SIN PERDER DATOS NI IMAGENES)
+-------------------------------------------------------------------------------
+cd /opt/matacos-deportes-app
+git pull origin develop
+docker compose up -d --build app
+
+# Solo si hubo cambios nuevos en prisma/schema.prisma sin archivo de migracion:
+# docker compose exec app prisma db push
+
+
+-------------------------------------------------------------------------------
+12. PASAR A DOMINIO PROPIO CON HTTPS (CUANDO EL DNS YA APUNTE AL VPS)
+-------------------------------------------------------------------------------
+# 1. En el panel DNS del dominio, crear registros Tipo A (@ y www) -> IP del VPS
+# 2. Actualizar NEXTAUTH_URL y NEXT_PUBLIC_APP_URL en .env a "https://tudominio.com"
+nano /opt/matacos-deportes-app/.env
+
+# 3. Reemplazar ":80 {" por "tudominio.com, www.tudominio.com {" en Caddyfile
+nano /opt/matacos-deportes-app/Caddyfile
+
+# 4. Recompilar app y reiniciar Caddy (emite SSL Let's Encrypt automaticamente)
+cd /opt/matacos-deportes-app
+docker compose up -d --build app
+docker compose restart caddy

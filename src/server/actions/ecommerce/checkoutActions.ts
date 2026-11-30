@@ -34,12 +34,6 @@ import {
   type GuestOrderItemSummary,
 } from "@/server/services/checkoutOrderService";
 
-export type {
-  CreateGuestOrderResult,
-  GuestOrderCreatedResult,
-  GuestOrderItemSummary,
-};
-
 /**
  * Mapeo de códigos de rechazo oficiales de Mercado Pago a mensajes amigables para el comprador
  */

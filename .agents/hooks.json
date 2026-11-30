@@ -1,0 +1,16 @@
+{
+  "matacos-pnpm-guard": {
+    "PreToolUse": [
+      {
+        "matcher": "run_command",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "node ./scripts/pnpm-guard.mjs",
+            "timeout": 5
+          }
+        ]
+      }
+    ]
+  }
+}
